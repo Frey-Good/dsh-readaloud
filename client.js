@@ -15,7 +15,7 @@
  * changing it takes effect on the next sentence immediately.
  */
 window.__ModuleLoader__.load({
-  id: 'dsh-readaloud',
+  id: 'dsh-readaloud-plus',
   factory(require) {
     const React = require('react')
     const { useEffect, useRef, useState } = React
