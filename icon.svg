@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-label="Read replies aloud">
+  <defs>
+    <linearGradient id="readaloud-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4D6BFE" />
+      <stop offset="1" stop-color="#7C5CFF" />
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#readaloud-bg)" />
+  <path d="M22 39 32 31.5V22L22 29.5H16v9z" fill="#FFFFFF" opacity="0.95" />
+  <path d="M22 39 16 39v-9h6z" fill="#FFFFFF" opacity="0.75" />
+  <path d="M38 26.5a8 8 0 0 1 0 11" fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" opacity="0.95" />
+  <path d="M44 21.5a15 15 0 0 1 0 21" fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" opacity="0.7" />
+</svg>

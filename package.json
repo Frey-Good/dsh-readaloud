@@ -1,0 +1,62 @@
+{
+  "name": "dsh-readaloud",
+  "version": "1.4.0",
+  "description": "Read every DSH reply aloud: Edge's natural neural voices by default, DeepSeek's official TTS (stella/tide), offline sherpa-onnx Kokoro, macOS say, Windows SAPI, or any OpenAI-compatible endpoint.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Frey-Good",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Frey-Good/dsh-readaloud.git"
+  },
+  "homepage": "https://github.com/Frey-Good/dsh-readaloud#readme",
+  "bugs": {
+    "url": "https://github.com/Frey-Good/dsh-readaloud/issues"
+  },
+  "keywords": [
+    "deepseek",
+    "harness",
+    "dsh",
+    "dsh-plugin",
+    "tts",
+    "text-to-speech",
+    "read-aloud",
+    "accessibility",
+    "edge-tts",
+    "kokoro"
+  ],
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "providers/*.js",
+    "providers/*.py",
+    "tts_worker.py",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18.18"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}
