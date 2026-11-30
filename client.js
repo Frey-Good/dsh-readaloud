@@ -53,7 +53,7 @@ window.__ModuleLoader__.load({
     // next agent interview the user first (local or online? do you know the path,
     // or should I scan the disk?) instead of guessing. The debug prompt says fix
     // the Microsoft online engine rather than switch away from it.
-    const MODEL_PROMPT = '帮我给 dsh-readaloud 加一个 TTS 引擎。动手前先问我、别自己假设：①要加本地模型还是在线的？②本地的话，我是直接给你模型目录，还是你全盘扫描自己找？③在线的话，服务名称、地址、key 放哪、有哪些音色？问清楚再写代码。源码在 Documents\\deepseek H\\dsh-readaloud，照 providers\\deepseek.js 的结构写 providers\\×××.js，再在 providers\\index.js 注册；加完 node --check、重装插件，并告诉我在面板哪一项选到它。'
+    const MODEL_PROMPT = '帮我给 dsh-readaloud 加一个 TTS 引擎。动手前先问我、别自己假设：①要加本地模型还是在线的？②本地的话，我是直接给你模型目录，还是你全盘扫描自己找？③在线的话，服务名称、地址、key 放哪、有哪些音色？问清楚再写代码。源码在 dsh-readaloud 目录，照 providers\\deepseek.js 的结构写 providers\\×××.js，再在 providers\\index.js 注册；加完 node --check、重装插件，并告诉我在面板哪一项选到它。'
     const DEBUG_PROMPT = '朗读没声音，或者微软在线（Edge）那个引擎不好用，帮我排查 dsh-readaloud。注意：不是换引擎，而是找出它为什么不好用、修到能用（403、限流、超时、音色变空、edge-tts 版本、代理都查）。先读 %TEMP%\\dsh-readaloud-client.log；DSH 的 GUI 端口可能变过，别按旧端口试，用 /dsh-readaloud/providers 探活（401 说明路由在）；确认 python edge-tts 和音频缓存目录还在。'
     const ICON_MIN = 14
     const ICON_MAX = 28
