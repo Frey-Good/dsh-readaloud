@@ -14,8 +14,15 @@
 ## 装
 
 ```bash
-dsh plugin install /path/to/dsh-readaloud      # 本地目录
-dsh plugin install dsh-readaloud               # 已发布到 registry 时
+# 装了 dsh 命令行才用这个：参数原样转给 profile 目录里的 pnpm
+dsh plugin --profile desktop add git+https://github.com/Frey-Good/dsh-readaloud.git
+dsh plugin --profile desktop add "C:\path\to\dsh-readaloud"    # 本地目录
+```
+
+桌面版没有命令行也行：**插件** 页 → **添加插件**，把下面这串填进去：
+
+```
+git+https://github.com/Frey-Good/dsh-readaloud.git
 ```
 
 装完重启 DSH（或在插件页刷新），回答操作栏里就有喇叭了。
@@ -86,7 +93,7 @@ python -m pip install -U edge-tts
 
 Engines: `edge` (default, Edge's neural voices via `edge-tts`, free, unofficial), `deepseek` (official TTS, metered), `sherpa` (offline Kokoro, needs local models), `windows-sapi` (offline), `macos-say` (**untested** — no Mac available), `openai` (any OpenAI-compatible `/audio/speech`).
 
-Install with `dsh plugin install …`, then `python -m pip install -U edge-tts` for the default engine. Config lives in `~/.dsh/readaloud.json`. Only the reply text is sent, and only to the engine you picked; audio is cached under the system temp dir and nothing is logged or collected.
+Install from Git (`dsh plugin --profile desktop add git+https://github.com/Frey-Good/dsh-readaloud.git`, or **Plugins → Add plugin** in the Desktop app), then `python -m pip install -U edge-tts` for the default engine. UI settings live in the browser's `localStorage` (`dsh-readaloud/settings/v1`); engine settings — the sherpa model directory, an OpenAI-compatible base URL and key — live in `~/.dsh/readaloud.json` or environment variables, and the DeepSeek key comes from `~/.dsh/.credentials.yaml`. Only the reply text is sent, and only to the engine you picked; audio is cached under the system temp dir and nothing is logged or collected.
 
 ## 实现
 
