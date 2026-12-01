@@ -602,14 +602,19 @@ window.__ModuleLoader__.load({
           (error) => {
             if (audio === element) audio = null
             if (expected === generation) {
-              const blocked = error && (error.name === 'NotAllowedError' || error.name === 'NotSupportedError')
+              // 两种原因一定要分开报：拦自动播放是浏览器策略，解码失败是音频本身有问题。
+              // 混成一句「拦截了自动播放」，真出解码问题时会被这条文案盖住。
+              const blocked = error && error.name === 'NotAllowedError'
+              const undecodable = error && error.name === 'NotSupportedError'
               if (blocked && autoTargetId) spoken.delete(autoTargetId)
               updateEngine({
                 status: 'idle',
                 messageId: null,
                 error: blocked
                   ? '这一条没念成：浏览器拦截了自动播放。点一下页面，再点这条回答的扬声器按钮'
-                  : '音频没能播放，再点一次试试',
+                  : undecodable
+                    ? `这段音频没能解码（${error.message || error.name}），先删掉临时目录里的 dsh-readaloud-cache 再试`
+                    : '音频没能播放，再点一次试试',
               })
             }
             finish()
