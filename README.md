@@ -15,22 +15,19 @@
 
 ```bash
 # 装了 dsh 命令行才用这个：参数原样转给 profile 目录里的 pnpm
-dsh plugin --profile desktop add git+https://github.com/Frey-Good/dsh-readaloud.git   # 推荐，永远是最新版
-dsh plugin --profile desktop add dsh-readaloud-plus                                   # 从 npm（见下）
+dsh plugin --profile desktop add dsh-readaloud-plus                                   # 从 npm
+dsh plugin --profile desktop add git+https://github.com/Frey-Good/dsh-readaloud.git   # 从 GitHub（同一份源码）
 ```
-
-> **npm 上目前是 1.4.0，那个版本的默认引擎还需要装 Python + `edge-tts`。**
-> 1.5.0 起默认引擎是纯 Node 实现，但那版有音频 bug，修好的是 1.5.1——还没发到 npm。
-> 所以现在要装就先用上面那条 Git 地址，或者用 [v1.5.1 release](https://github.com/Frey-Good/dsh-readaloud/releases/tag/v1.5.1) 里的 `dsh-readaloud-plus-1.5.1.tgz`。
 
 桌面版没有命令行也行：**插件** 页 → **添加插件**，贴下面任意一条都行：
 
 ```
+dsh-readaloud-plus
 git+https://github.com/Frey-Good/dsh-readaloud.git
 https://github.com/Frey-Good/dsh-readaloud/releases/download/v1.5.1/dsh-readaloud-plus-1.5.1.tgz
 ```
 
-（「添加插件」认 Git 地址、远程 tgz、本地目录和 npm 包名，四条路装出来是同一份。）
+（「添加插件」认 npm 包名、Git 地址、远程 tgz、本地目录，四条路装出来是同一份。）
 
 装完重启 DSH（或在插件页刷新），回答操作栏里就有喇叭了。
 
