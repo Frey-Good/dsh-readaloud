@@ -31,8 +31,8 @@ window.__ModuleLoader__.load({
     const BASE = '/dsh-readaloud'
     const SETTINGS_KEY = 'dsh-readaloud/settings/v1'
     const BOOT_AT = Date.now()
-    const SAMPLE_ZH = '这句是试听。今天的 Docker 镜像已经跑通，接着补网络与数据卷。'
-    const SAMPLE_EN = 'This is a short sample of how a reply will sound.'
+    const SAMPLE_ZH = '你好，我是这个对话框的朗读声音，点一下喇叭就能听。'
+    const SAMPLE_EN = "Hi, I'm the voice that reads these replies."
     const VOICES = [
       { id: 'auto', label: '自动', hint: '中文用晓晓，英文用 Ava' },
       { id: 'zh-CN-XiaoxiaoNeural', label: '晓晓', hint: '中文 · 温柔女声' },
