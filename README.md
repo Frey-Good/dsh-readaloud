@@ -15,15 +15,19 @@
 
 ```bash
 # 装了 dsh 命令行才用这个：参数原样转给 profile 目录里的 pnpm
-dsh plugin --profile desktop add dsh-readaloud-plus                                   # 从 npm
-dsh plugin --profile desktop add git+https://github.com/Frey-Good/dsh-readaloud.git   # 从 GitHub（同一份源码）
+dsh plugin --profile desktop add git+https://github.com/Frey-Good/dsh-readaloud.git   # 推荐，永远是最新版
+dsh plugin --profile desktop add dsh-readaloud-plus                                   # 从 npm（见下）
 ```
 
-桌面版没有命令行也行：**插件** 页 → **添加插件**，填 `dsh-readaloud-plus`（或贴上面那串 Git 地址）。
+> **npm 上目前是 1.4.0，那个版本的默认引擎还需要装 Python + `edge-tts`。**
+> 1.5.0 起默认引擎是纯 Node 实现，但那版有音频 bug，修好的是 1.5.1——还没发到 npm。
+> 所以现在要装就先用上面那条 Git 地址，或者用 [v1.5.1 release](https://github.com/Frey-Good/dsh-readaloud/releases/tag/v1.5.1) 里的 `dsh-readaloud-plus-1.5.1.tgz`。
+
+桌面版没有命令行也行：**插件** 页 → **添加插件**，贴 `git+https://github.com/Frey-Good/dsh-readaloud.git`。
 
 装完重启 DSH（或在插件页刷新），回答操作栏里就有喇叭了。
 
-默认的微软在线音色是**纯 Node 实现**，装完插件就能念：不需要 Python，不需要 `pip install`，也不需要任何 key。只要有网。
+默认的微软在线音色是**纯 Node 实现**：不需要 Python，不需要 `pip install`，也不需要任何 key。只要有网。
 
 ## 声音从哪来、免费吗
 
