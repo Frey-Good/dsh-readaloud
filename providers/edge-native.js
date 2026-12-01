@@ -156,12 +156,15 @@ class Connection {
     }
     if (frame.opcode !== 0x2) return
     const buffer = frame.data
-    if (buffer.length < 2) return
+    if (buffer.length < 4) return
     const headerLength = buffer.readUInt16BE(0)
     if (headerLength > buffer.length) return
     const header = buffer.subarray(2, headerLength).toString('utf8')
-    if (!/Path:audio/.test(header)) return
-    if (this.current) this.current.chunks.push(buffer.subarray(headerLength))
+    // 帧头必须以单独一行 `Path:audio` 结束；`Path:audio.metadata` 之类的帧要跳过，
+    // 否则 JSON 字节会被塞进 mp3 里。payload 从 headerLength + 2 开始（末尾还有一个 CRLF），
+    // 少算就每帧多带 2 个字节——ffprobe 能忍，浏览器的解复用器直接打不开。
+    if (!/(^|\r\n)Path:audio\r\n/.test(header + '\r\n')) return
+    if (this.current) this.current.chunks.push(buffer.subarray(headerLength + 2))
   }
 
   /**
