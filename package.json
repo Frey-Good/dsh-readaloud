@@ -1,6 +1,6 @@
 {
   "name": "dsh-readaloud-plus",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Read every DSH reply aloud: Edge's natural neural voices by default, DeepSeek's official TTS (stella/tide), offline sherpa-onnx Kokoro, macOS say, Windows SAPI, or any OpenAI-compatible endpoint.",
   "type": "module",
   "license": "MIT",
@@ -37,7 +37,6 @@
     "client.js",
     "providers/*.js",
     "providers/*.py",
-    "tts_worker.py",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",

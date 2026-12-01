@@ -16,7 +16,7 @@
  * `createAll()` — the routes, the cache, and the settings panel all follow.
  */
 import { createDeepSeekProvider } from './deepseek.js'
-import { createEdgeProvider } from './edge.js'
+import { createEdgeProvider } from './edge-native.js'
 import { createMacSayProvider } from './macos-say.js'
 import { createSherpaProvider } from './sherpa.js'
 import { createWindowsSapiProvider } from './windows-sapi.js'

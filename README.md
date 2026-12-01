@@ -23,26 +23,20 @@ dsh plugin --profile desktop add git+https://github.com/Frey-Good/dsh-readaloud.
 
 装完重启 DSH（或在插件页刷新），回答操作栏里就有喇叭了。
 
-默认引擎需要 Python + `edge-tts`：
-
-```bash
-python -m pip install -U edge-tts
-```
-
-`python` 不在 PATH 里时，用环境变量 `DSH_READALOUD_PYTHON` 指过去。
+默认的微软在线音色是**纯 Node 实现**，装完插件就能念：不需要 Python，不需要 `pip install`，也不需要任何 key。只要有网。
 
 ## 声音从哪来、免费吗
 
 | 引擎 | 声音来源 | 费用 | 联网 | 需要什么 |
 | --- | --- | --- | --- | --- |
-| `edge`（默认） | 微软 Edge「大声朗读」用的在线神经网络语音（晓晓、云希…），走 `speech.platform.bing.com` | 免费，不要 key、不计费 | 要 | `python` + `edge-tts` |
+| `edge`（默认） | 微软 Edge「大声朗读」用的在线神经网络语音（晓晓、云希…），走 `speech.platform.bing.com` | 免费，不要 key、不计费 | 要 | 什么都不用装 |
 | `deepseek` | DeepSeek 官方 TTS（`POST /v1/tools/tts`，音色 stella / tide） | 按字符计费，约 1.5 元/万字符（限时五折） | 要 | `DEEPSEEK_API_KEY`（`~/.dsh/.credentials.yaml` 里通常已有） |
 | `sherpa` | 本地 sherpa-onnx 上的 Kokoro 模型（**完全离线**，CPU 即可） | 免费 | 不要 | `python -m pip install sherpa-onnx` + 一份 Kokoro 模型目录 |
 | `windows-sapi` | Windows 自带 SAPI 语音（Huihui / Kangkang…） | 免费 | 不要 | Windows + PowerShell |
 | `macos-say` | macOS 自带 `say` 与系统语音包 | 免费 | 不要 | 一台 Mac（**未实测**，见下） |
 | `openai` | 任何兼容 `POST {baseUrl}/audio/speech` 的服务：OpenAI、Azure、Kokoro、GPT-SoVITS、硅基流动、自建服务 | 看服务商 | 要 | 自己的 key / 地址 |
 
-关于 Edge 这条要说实话：它**没有官方 API**，用的是 Edge 浏览器朗读功能的同一个签名 websocket 接口（`edge-tts` 这个开源库替我们完成签名）。所以它免费、不用注册，但属于非官方通道——微软可以随时改接口，也可能因为请求过多返回 403。这也是做成多引擎的原因：Edge 挂了还能换别的。
+关于 Edge 这条要说实话：它**没有官方 API**，用的是 Edge 浏览器朗读功能的同一个签名 websocket 接口。签名（`Sec-MS-GEC`）和 websocket 客户端都是本插件自己实现的（`providers/edge-token.js`、`providers/edge-ws.js`，零依赖，签名算法逐位对照过 `edge-tts` 的实现）。所以它免费、不用注册，但属于非官方通道——微软可以随时改接口，也可能因为请求过多返回 403。这也是做成多引擎的原因：Edge 挂了还能换别的。
 
 ## 配置另外两个引擎
 
@@ -87,15 +81,15 @@ python -m pip install -U edge-tts
 
 **dsh-readaloud** adds a read-aloud speaker to every finished DSH reply. Click 🔊 to read, click again to stop. The ⌃ arrow next to it (newest reply only) opens a glass panel with: auto-read switch, engine, voice, a preview line, speed 0.5×–2.5× (applied to the sentence that is playing), and **更多设置** with code-block / table toggles. Two footer rows hand DSH a ready-made prompt in a new session (add an engine, debug a silent engine).
 
-Engines: `edge` (default, Edge's neural voices via `edge-tts`, free, unofficial), `deepseek` (official TTS, metered), `sherpa` (offline Kokoro, needs local models), `windows-sapi` (offline), `macos-say` (**untested** — no Mac available), `openai` (any OpenAI-compatible `/audio/speech`).
+Engines: `edge` (default, Edge's neural voices, pure Node — no Python, free, unofficial), `deepseek` (official TTS, metered), `sherpa` (offline Kokoro, needs local models), `windows-sapi` (offline), `macos-say` (**untested** — no Mac available), `openai` (any OpenAI-compatible `/audio/speech`).
 
-Install with `dsh plugin --profile desktop add dsh-readaloud-plus` (npm), or `…  add git+https://github.com/Frey-Good/dsh-readaloud.git`, or **Plugins → Add plugin** in the Desktop app; then `python -m pip install -U edge-tts` for the default engine. UI settings live in the browser's `localStorage` (`dsh-readaloud/settings/v1`); engine settings — the sherpa model directory, an OpenAI-compatible base URL and key — live in `~/.dsh/readaloud.json` or environment variables, and the DeepSeek key comes from `~/.dsh/.credentials.yaml`. Only the reply text is sent, and only to the engine you picked; audio is cached under the system temp dir and nothing is logged or collected.
+Install with `dsh plugin --profile desktop add dsh-readaloud-plus` (npm), or `…  add git+https://github.com/Frey-Good/dsh-readaloud.git`, or **Plugins → Add plugin** in the Desktop app. The default engine needs nothing else — no Python, no key. UI settings live in the browser's `localStorage` (`dsh-readaloud/settings/v1`); engine settings — the sherpa model directory, an OpenAI-compatible base URL and key — live in `~/.dsh/readaloud.json` or environment variables, and the DeepSeek key comes from `~/.dsh/.credentials.yaml`. Only the reply text is sent, and only to the engine you picked; audio is cached under the system temp dir and nothing is logged or collected.
 
 ## 实现
 
 - `index.js`：Host 半。`GET /dsh-readaloud/speak?text=&voice=&provider=`（返回音频，支持 Range）、`GET /providers`（引擎清单 + 可用性 + 音色）、`GET /status`、`GET /warm`（提前把引擎热起来）。按 `sha256(provider|voice|text)` 缓存，先写 `.part` 再原子改名，同一句话的并发请求只合成一次。
 - `providers/`：引擎层，一个引擎一个文件，接口是 `probe / voices / resolveVoice / synthesize`。加引擎 = 加一个文件 + `providers/index.js` 里一行。
-  - `edge.js` + `tts_worker.py`：常驻 python 进程跑 `edge_tts`，line-JSON 协议，省掉每句约 0.9 秒解释器启动。
+  - `edge-native.js` + `edge-token.js` + `edge-ws.js`：纯 Node 直连微软的朗读 websocket。`edge-token.js` 按位移植了 `Sec-MS-GEC` v2 签名（对照 `edge-tts` 逐条验证过），`edge-ws.js` 是 200 行的最小 WebSocket 客户端（Node 自带的 `WebSocket` 不能带自定义请求头，握手必须自己来）。连接复用，第二句起约 0.4 秒出声。
   - `deepseek.js`：官方 TTS，流式 WAV 要重写 RIFF/data 长度，多段再拼起来。
   - `sherpa.js` + `sherpa_worker.py`：常驻进程跑 sherpa-onnx Kokoro（24 kHz），首句等模型加载 1–3 秒。
   - `windows-sapi.js`：PowerShell + `System.Speech`，文本写临时文件再读，绕开引号和编码。

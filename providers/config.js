@@ -10,6 +10,7 @@
  *     }
  *
  * Nothing here is required: the built-in providers work without it.
+ */
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -67,6 +68,13 @@ export function normalizeVoiceList(raw, fallback) {
     .filter(Boolean)
   return voices.length ? voices : fallback
 }
+
+/**
+ * 调用 Python 的命令。只有 sherpa 这类「你自己装的本地引擎」用得到；
+ * 默认的微软在线音色是纯 Node 实现，不需要 Python。
+ * @returns {string}
+ */
+export const pythonCommand = process.env.DSH_READALOUD_PYTHON || 'python'
 
 /**
  * Map a file extension to the MIME type browsers accept.

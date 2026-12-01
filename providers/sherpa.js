@@ -13,7 +13,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readConfig } from './config.js'
-import { pythonCommand } from './edge.js'
+import { pythonCommand } from './config.js'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const WORKER_PATH = path.join(HERE, 'sherpa_worker.py')
