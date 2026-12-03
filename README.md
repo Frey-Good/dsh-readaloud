@@ -11,6 +11,12 @@
 
 面板结构（从上到下）：自动朗读 → 引擎 → 音色 → 试听 → 语速 → 更多设置（读代码块 / 读表格 / 添加模型 / 没声音时排查）。
 
+## 界面
+
+![朗读面板：自动朗读、引擎、音色、试听、语速，以及「更多设置」里的读代码块、读表格、添加模型、没声音时排查](https://raw.githubusercontent.com/Frey-Good/dsh-readaloud/main/assets/screenshots/panel.png)
+
+![切换引擎：微软在线（Edge）、DeepSeek 官方 TTS（在线）、本地 Kokoro（离线）、Windows 系统语音（离线）](https://raw.githubusercontent.com/Frey-Good/dsh-readaloud/main/assets/screenshots/engines.png)
+
 ## 装
 
 ```bash
