@@ -155,8 +155,8 @@ window.__ModuleLoader__.load({
 .dsr-ask-copy{padding:0;border:0;background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:12px;line-height:18px;cursor:pointer}
 .dsr-ask-copy:hover{color:var(--dsw-alias-label-primary)}
 .dsr-error{color:var(--dsw-alias-state-error-primary)}
-.dsr-reading{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 12%,transparent);box-shadow:0 0 0 1px color-mix(in srgb,var(--dsw-alias-state-business-primary) 26%,transparent);border-radius:6px;cursor:pointer;transition:background .12s ease,box-shadow .12s ease}
-.dsr-reading.dsr-reading-paused{background:color-mix(in srgb,var(--dsw-alias-label-tertiary) 13%,transparent);box-shadow:0 0 0 1px color-mix(in srgb,var(--dsw-alias-label-tertiary) 20%,transparent)}
+.dsr-reading{background:rgba(76,141,255,.16);background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 18%,transparent);outline:1px solid rgba(76,141,255,.55);outline:1px solid color-mix(in srgb,var(--dsw-alias-state-business-primary) 55%,transparent);outline-offset:2px;border-radius:5px;cursor:pointer;transition:background .12s ease,outline-color .12s ease}
+.dsr-reading.dsr-reading-paused{background:rgba(150,150,150,.16);background:color-mix(in srgb,var(--dsw-alias-label-tertiary) 16%,transparent);outline-color:rgba(150,150,150,.5);outline-color:color-mix(in srgb,var(--dsw-alias-label-tertiary) 45%,transparent);outline-style:dashed}
 `
     const listeners = {
       settings: new Set(),
@@ -635,7 +635,14 @@ window.__ModuleLoader__.load({
         .replace(/[，,。.、；;：:！!？?（）()【】\[\]「」『』“”"'《》<>—–~·|]/g, '')
     }
     /** The leaf block elements a reply renders into, in page order. */
-    const BLOCK_SELECTOR = 'p,li,h1,h2,h3,h4,h5,h6,blockquote,pre'
+    const BLOCK_SELECTOR = 'p,li,h1,h2,h3,h4,h5,h6,blockquote,pre,td,th,dt,dd'
+    /** The chat record that owns one reply: the action row always sits inside it. */
+    const MESSAGE_SELECTOR = '[data-slot="conversation.chat.node"]'
+    /**
+     * What the last element lookup found, reported to the Host while the feature is
+     * young: it says whether the reply's page nodes could be identified at all.
+     */
+    let lastLookup = null
     /**
      * @param {any} root
      * @returns {any[]} block elements that contain no other block element.
@@ -647,7 +654,17 @@ window.__ModuleLoader__.load({
         if (element.querySelector(BLOCK_SELECTOR)) continue
         leaves.push(element)
       }
-      return leaves
+      if (leaves.length) return leaves
+      // A renderer that paints paragraphs as plain boxes: take the deepest nodes that
+      // hold text and no children of their own.
+      const boxes = root.querySelectorAll('div,section,article,figure,span')
+      const generic = []
+      for (const element of boxes) {
+        if (element.querySelector('div,section,article,figure,span,p,li,h1,h2,h3,h4,h5,h6,pre,blockquote,td')) continue
+        if (!String(element.textContent || '').trim()) continue
+        generic.push(element)
+      }
+      return generic
     }
     /**
      * Lift a leaf to the block that best matches a paragraph's length: a list is one
@@ -681,33 +698,64 @@ window.__ModuleLoader__.load({
      * @returns {any[]|null} one entry per paragraph, null where nothing matched.
      */
     function replyNodes(anchor, plan, sourceLength) {
-      if (!anchor || !anchor.isConnected || !plan.length) return null
+      const info = { anchor: false, message: false, candidates: 0, wanted: 0, total: 0, matched: 0, reason: '' }
+      lastLookup = info
+      if (!plan.length) {
+        info.reason = 'empty-plan'
+        return null
+      }
+      if (!anchor || !anchor.isConnected) {
+        info.reason = 'no-anchor'
+        return null
+      }
+      info.anchor = true
       const wanted = plan.reduce((sum, para) => sum + squash(para.text).length, 0)
-      if (!wanted) return null
+      info.wanted = wanted
+      if (!wanted) {
+        info.reason = 'empty-text'
+        return null
+      }
       // Rendered text can be a little longer than the Markdown it came from, never
       // several times longer: a container that big is not this reply, and marking
       // inside it would land on somebody else's paragraph.
       const ceiling = Math.max(wanted * 6 + 600, (Number(sourceLength) || 0) * 2.5)
+      // The action row lives inside the chat record that owns this reply, so that
+      // record is the exact boundary; the climb below is only a fallback for hosts
+      // that do not carry the attribute.
+      let messageNode = null
+      try {
+        messageNode = typeof anchor.closest === 'function' ? anchor.closest(MESSAGE_SELECTOR) : null
+      } catch {}
+      info.message = !!messageNode
+      const chain = []
+      if (messageNode) chain.push(messageNode)
+      for (let node = anchor; node && chain.length < 16; node = node.parentElement) chain.push(node)
       let found = null
       let fallback = null
-      let node = anchor
-      for (let depth = 0; depth < 12 && node; depth += 1) {
-        node = node.parentElement
-        if (!node) break
+      for (const node of chain) {
         const leaves = blockElements(node)
         if (!leaves.length) continue
         const total = leaves.reduce((sum, element) => sum + squash(element.textContent).length, 0)
-        if (total > ceiling) break
-        if (total >= wanted * 0.5) fallback = leaves
-        // The smallest ancestor that holds (nearly) the whole reply is its body: a
-        // reply rendered in two blocks stops here one level above the last block.
-        if (total >= wanted * 0.9) {
-          found = leaves
-          break
+        if (total <= 0) continue
+        const exact = node === messageNode
+        if (!exact && total > ceiling) break
+        if (total >= wanted * 0.5) {
+          fallback = leaves
+          // The reply's own record, or an ancestor that holds (nearly) the whole
+          // reply — a reply rendered as two adjacent blocks stops one level above.
+          if (exact || total >= wanted * 0.9) {
+            found = leaves
+            info.total = total
+            break
+          }
         }
       }
       found = found || fallback
-      if (!found) return null
+      if (!found) {
+        info.reason = 'no-container'
+        return null
+      }
+      info.candidates = found.length
       const aligned = plan.map(() => null)
       // Match from the end backwards: the last paragraph sits right beside the action
       // row, so the walk starts at this reply's own text and only reaches earlier
@@ -723,13 +771,71 @@ window.__ModuleLoader__.load({
           // in the DOM, so accept an element whose text starts that paragraph too.
           if (!pageText.includes(needle) && !(pageText.length >= 3 && needle.startsWith(pageText))) continue
           aligned[index] = widenToBlock(found[i], flat.length)
+          info.matched += 1
           cursor = i - 1
           break
         }
       }
       // Nothing matched: report "no idea" instead of an aligned-but-empty list, so a
       // read never keeps half a highlight plan around.
-      return aligned.some((element) => element) ? aligned : null
+      if (!aligned.some((element) => element)) {
+        info.reason = 'no-match'
+        return null
+      }
+      info.reason = 'ok'
+      return aligned
+    }
+    /**
+     * Tell the Host what a highlight attempt could see. Cheap, one request per read,
+     * and the only way to check element lookup on a machine we cannot inspect.
+     * @param {string} messageId
+     * @param {{ text: string }[]} plan
+     * @param {boolean} anchored - whether this reply's action row was found.
+     */
+    function reportReading(messageId, plan, anchored) {
+      const info = lastLookup || {}
+      const nodes = readingSpot.nodes
+      const payload = {
+        messageId,
+        anchored,
+        highlight: Boolean(settings.highlight),
+        plan: plan.length,
+        nodes: nodes ? nodes.filter(Boolean).length : 0,
+        reason: info.reason || '',
+        messageNode: Boolean(info.message),
+        candidates: info.candidates || 0,
+        wanted: info.wanted || 0,
+        total: info.total || 0,
+        matched: info.matched || 0,
+        sample: nodes
+          ? nodes
+              .filter(Boolean)
+              .slice(0, 4)
+              .map((element) => `${element.tagName}.${String(element.className || '').split(' ')[0]}:${String(element.textContent || '').slice(0, 24)}`)
+          : [],
+        dom: describeMessage(anchored),
+      }
+      const query = encodeURIComponent(JSON.stringify(payload))
+      fetch(`${BASE}/report?data=${query}`, { credentials: 'same-origin' }).catch(() => {})
+    }
+    /**
+     * A compact picture of the reply's DOM, for when element lookup finds nothing.
+     * @param {boolean} anchored
+     */
+    function describeMessage() {
+      const anchor = readingSpot.messageId ? actionAnchors.get(readingSpot.messageId) : null
+      if (!anchor) return 'no-anchor'
+      const parts = []
+      let node = anchor
+      for (let depth = 0; depth < 8 && node; depth += 1) {
+        const tag = String(node.tagName || '?').toLowerCase()
+        const cls = String(node.className || '').split(' ')[0]
+        const slot = node.getAttribute ? node.getAttribute('data-slot') : ''
+        const blocks = blockElements(node).length
+        parts.push(`${tag}${cls ? '.' + cls : ''}${slot ? '[' + slot + ']' : ''}#${blocks}`)
+        node = node.parentElement
+      }
+      return parts.join(' < ')
     }
     /** Take the reading mark off whatever wears it. */
     function clearReading() {
@@ -967,6 +1073,7 @@ window.__ModuleLoader__.load({
       if (plan.length) {
         const anchor = actionAnchors.get(messageId) || (options && options.element) || null
         readingSpot = { messageId, element: null, nodes: replyNodes(anchor, plan, String(rawText || '').length), paused: false }
+        reportReading(messageId, plan, Boolean(anchor))
       } else {
         clearReading()
       }

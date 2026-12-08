@@ -25,6 +25,7 @@ const SPEAK_PATH = `${BASE}/speak`
 const PROVIDERS_PATH = `${BASE}/providers`
 const STATUS_PATH = `${BASE}/status`
 const WARM_PATH = `${BASE}/warm`
+const REPORT_PATH = `${BASE}/report`
 const MAX_TEXT = 12000
 const CACHE_KEEP = 240
 const AUDIO_FILE = /\.(mp3|wav|m4a|aac|ogg|opus|flac|webm)$/i
@@ -402,6 +403,42 @@ function warmHandler(ctx) {
 
 
 /**
+ * Record one reading-highlight attempt so a lookup that finds nothing can be
+ * diagnosed without asking the reader to open devtools.
+ * @param {any} ctx
+ */
+function reportHandler(ctx) {
+  return async (request, response) => {
+    if (!admit(ctx, request, response)) return
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
+      response.writeHead(405, { allow: 'GET, HEAD' })
+      response.end()
+      return
+    }
+    const url = parseUrl(request)
+    if (!url) {
+      sendError(response, 400, 'bad request')
+      return
+    }
+    try {
+      const raw = url.searchParams.get('data') || ''
+      let body = {}
+      try {
+        body = JSON.parse(raw)
+      } catch {
+        body = { raw: raw.slice(0, 2000) }
+      }
+      const line = JSON.stringify({ at: new Date().toISOString(), ...body })
+      fs.appendFileSync(path.join(os.homedir(), '.dsh', 'readaloud-highlight.jsonl'), `${line}\n`)
+      response.writeHead(204, { 'cache-control': 'no-store' })
+      response.end()
+    } catch (error) {
+      sendError(response, 500, error instanceof Error ? error.message : String(error))
+    }
+  }
+}
+
+/**
  * Register the routes for the lifetime of this plugin.
  * @param {any} ctx
  */
@@ -410,5 +447,6 @@ export function apply(ctx) {
   ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: PROVIDERS_PATH, handler: providersHandler(ctx) }))
   ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: STATUS_PATH, handler: statusHandler(ctx) }))
   ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: WARM_PATH, handler: warmHandler(ctx) }))
+  ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: REPORT_PATH, handler: reportHandler(ctx) }))
   ctx.effect(() => () => disposeProviders())
 }
