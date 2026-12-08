@@ -7,13 +7,14 @@
 - **自动朗读**：面板第一行。打开后每条新回答写完就自动念；正在念的时候来了新回答，直接切到新的，不会排队念旧的。
 - 语速滑杆 **0.5×–2.5×**，拖了立刻作用在**正在念的这一句**上（合成始终按自然人声做，倍速只作用在播放）。
 - 代码块和表格默认**跳过**，在「更多设置」里可以单独打开。
+- **念到哪段标哪段**：「更多设置」里的「高亮正在念的段落」，默认关。打开后念到哪一段就把那一整段标出来（列表整块算一段，代码块也整块标），页面**不会自动滚动**；点高亮的地方暂停，再点一下**从那句接着念**——已经合成好的音频不重做。念完或停止时标记消失。
 - 面板底部两行提示词：**添加模型**（接一个新的语音引擎）、**没声音时排查**。点右侧「开新会话设置」＝开一个新会话，提示词已经填在输入框里，按 ⏎ 就会让 DSH 自己动手。
 
-面板结构（从上到下）：自动朗读 → 引擎 → 音色 → 试听 → 语速 → 更多设置（读代码块 / 读表格 / 添加模型 / 没声音时排查）。
+面板结构（从上到下）：自动朗读 → 引擎 → 音色 → 试听 → 语速 → 更多设置（朗读高亮 / 读代码块 / 读表格 / 添加模型 / 没声音时排查）。
 
 ## 界面
 
-![朗读面板：自动朗读、引擎、音色、试听、语速，以及「更多设置」里的读代码块、读表格、添加模型、没声音时排查](https://raw.githubusercontent.com/Frey-Good/dsh-readaloud/main/assets/screenshots/panel.png)
+![朗读面板：自动朗读、引擎、音色、试听、语速，以及「更多设置」里的朗读高亮、读代码块、读表格、添加模型、没声音时排查](https://raw.githubusercontent.com/Frey-Good/dsh-readaloud/main/assets/screenshots/panel.png)
 
 ![切换引擎：微软在线（Edge）、DeepSeek 官方 TTS（在线）、本地 Kokoro（离线）、Windows 系统语音（离线）](https://raw.githubusercontent.com/Frey-Good/dsh-readaloud/main/assets/screenshots/engines.png)
 
@@ -30,7 +31,7 @@ dsh plugin --profile desktop add git+https://github.com/Frey-Good/dsh-readaloud.
 ```
 dsh-readaloud-plus
 git+https://github.com/Frey-Good/dsh-readaloud.git
-https://github.com/Frey-Good/dsh-readaloud/releases/download/v1.5.1/dsh-readaloud-plus-1.5.1.tgz
+https://github.com/Frey-Good/dsh-readaloud/releases/download/v1.6.0/dsh-readaloud-plus-1.6.0.tgz
 ```
 
 （「添加插件」认 npm 包名、Git 地址、远程 tgz、本地目录，四条路装出来是同一份。）
@@ -82,6 +83,7 @@ https://github.com/Frey-Good/dsh-readaloud/releases/download/v1.5.1/dsh-readalou
 - **Kokoro 不随插件分发**：模型要自己准备（Hugging Face 上的 Kokoro ONNX），插件只负责读你给的目录。
 - **DeepSeek 官方 TTS 计费**：默认不会选它，需要自己切；分句太多时会产生多次请求。
 - 朗读长回答时第一句要等合成，之后边播边合成。
+- **高亮按段落对齐**：段落的文字先在页面上找到，再标出来。代码块这类页面上多了标签条、逐行跨度的块，会退一步用「开头几个字 + 整块」来标；实在对不上的段落取前后两段之间的空隙。虚拟滚动里已经被回收的旧回答标不了（那些节点已经不在页面上）。
 
 ## 隐私与安全
 
@@ -93,7 +95,7 @@ https://github.com/Frey-Good/dsh-readaloud/releases/download/v1.5.1/dsh-readalou
 
 ## English
 
-**dsh-readaloud** adds a read-aloud speaker to every finished DSH reply. Click 🔊 to read, click again to stop. The ⌃ arrow next to it (newest reply only) opens a glass panel with: auto-read switch, engine, voice, a preview line, speed 0.5×–2.5× (applied to the sentence that is playing), and **更多设置** with code-block / table toggles. Two footer rows hand DSH a ready-made prompt in a new session (add an engine, debug a silent engine).
+**dsh-readaloud** adds a read-aloud speaker to every finished DSH reply. Click 🔊 to read, click again to stop. The ⌃ arrow next to it (newest reply only) opens a glass panel with: auto-read switch, engine, voice, a preview line, speed 0.5×–2.5× (applied to the sentence that is playing), and **更多设置** with the highlight-while-reading switch (off by default: the paragraph being spoken is marked, click it to pause, click again to continue) plus code-block / table toggles. Two footer rows hand DSH a ready-made prompt in a new session (add an engine, debug a silent engine).
 
 Engines: `edge` (default, Edge's neural voices, pure Node — no Python, free, unofficial), `deepseek` (official TTS, metered), `sherpa` (offline Kokoro, needs local models), `windows-sapi` (offline), `macos-say` (**untested** — no Mac available), `openai` (any OpenAI-compatible `/audio/speech`).
 
@@ -109,4 +111,4 @@ Install with `dsh plugin --profile desktop add dsh-readaloud-plus` (npm), or `�
   - `windows-sapi.js`：PowerShell + `System.Speech`，文本写临时文件再读，绕开引号和编码。
   - `macos-say.js`：`say -v ?` 列语音，`say -o … --file-format=WAVE` 出 16-bit PCM。
   - `openai.js`：兼容接口。
-- `client.js`：一个 slot 入口（`conversation.chat.assistant-actions`）+ 播放引擎。把喇叭插到分支按钮之后、时间之前（用 portal 挂到操作栏里），文本从 Chat 快照取回复块（按快照缓存），Markdown 清洗 → 按句子切片 → 逐段 `fetch` 播放并预取下一段。
+- `client.js`：一个 slot 入口（`conversation.chat.assistant-actions`）+ 播放引擎。把喇叭插到分支按钮之后、时间之前（用 portal 挂到操作栏里），文本从 Chat 快照取回复块（按快照缓存），Markdown 清洗 → 按句子切片 → 逐段 `fetch` 播放并预取下一段。朗读高亮走浏览器的 **CSS Custom Highlight API**（`CSS.highlights.set` + `::highlight()`），不往 React 渲染出来的 DOM 里插节点，所以重渲染不会把标记冲掉；正文按 DSH 自己的结构定位——操作行是 `turn-tail` 行、本身没有正文，所以取同一轮（`data-chat-turn`）里 `turn-tail` 之前的全部 `assistant-step` 行拼成一份文本，逐段用「只比字符」的归一化文本匹配，点击命中靠 `Range.getClientRects()` 自己算（Highlight 的 range 不参与命中测试）。
