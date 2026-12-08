@@ -682,13 +682,15 @@ window.__ModuleLoader__.load({
      * One reply as a single comparable string, plus the map back to its text nodes:
      * every compared character knows its node and offset, so a character range can
      * become a DOM Range again.
-     * @param {any} root
+     * @param {any} root - one element, or several read in page order.
      * @returns {{ text: string, map: { node: any, offset: number, width: number }[] }}
      */
     function buildTextModel(root) {
       const model = { text: '', map: [] }
-      if (!root) return model
-      for (const node of collectTextNodes(root, [])) {
+      const roots = Array.isArray(root) ? root : root ? [root] : []
+      const textNodes = []
+      for (const one of roots) collectTextNodes(one, textNodes)
+      for (const node of textNodes) {
         const raw = String(node.nodeValue || '')
         let offset = 0
         for (const character of raw) {
@@ -701,6 +703,14 @@ window.__ModuleLoader__.load({
         }
       }
       return model
+    }
+    /**
+     * @param {{ root?: any }} [spot]
+     * @returns {any[]} the rows a read is painted over, in page order.
+     */
+    function rootsOf(spot) {
+      const root = spot ? spot.root : null
+      return Array.isArray(root) ? root : root ? [root] : []
     }
     /**
      * @param {{ map: any[] }|null} model
@@ -805,8 +815,8 @@ window.__ModuleLoader__.load({
         return 'none'
       }
     }
-    /** Take the reading paint off the page. */
-    function clearReading() {
+    /** Take the reading paint off the page, leaving the read itself alone. */
+    function unpaintReading() {
       try {
         if (typeof CSS !== 'undefined' && CSS && CSS.highlights) {
           CSS.highlights.delete(READING_HIGHLIGHT)
@@ -819,9 +829,14 @@ window.__ModuleLoader__.load({
           previous.classList.remove('dsr-reading', 'dsr-reading-paused')
         } catch {}
       }
-      if (readingSpot.root) {
+      readingSpot.element = null
+    }
+    /** Take the reading paint off the page and forget the reply it belonged to. */
+    function clearReading() {
+      unpaintReading()
+      for (const element of rootsOf(readingSpot)) {
         try {
-          readingSpot.root.removeEventListener('click', onReadingClick)
+          element.removeEventListener('click', onReadingClick)
         } catch {}
       }
       readingSpot = {
@@ -851,13 +866,19 @@ window.__ModuleLoader__.load({
         spot.spans = spansFor(spot.model, spot.plan || [])
       }
       const span = spot.spans ? spot.spans[index] : null
+      // A paragraph the page does not show leaves nothing painted: keeping the previous
+      // mark would claim a sentence is being read when it is not.
       if (!span) {
         spot.range = null
         spot.rects = null
+        unpaintReading()
         return
       }
       const range = rangeOf(spot.model, span)
-      if (!range) return
+      if (!range) {
+        unpaintReading()
+        return
+      }
       spot.range = range
       spot.paused = false
       spot.paint = publishReading(range, false)
@@ -950,6 +971,42 @@ window.__ModuleLoader__.load({
       }
       return null
     }
+    /** The transcript column: every chat row is a child of it. */
+    const FLOW_SELECTOR = '[data-slot="conversation.chat.flow"]'
+    /**
+     * The rows this reply's text lives in. DSH renders the action row as its own
+     * `turn-tail` row (data-chat-flow-kind), so climbing from the button reaches a row
+     * with no prose at all: the answer is in the earlier `assistant-step` rows of the
+     * same turn (data-chat-turn). Reasoning rows and folded process rows stay out.
+     * @param {any} anchor
+     * @returns {any[]|null} the prose rows in page order, or null.
+     */
+    function replyRows(anchor) {
+      let flow = null
+      try {
+        flow = typeof anchor.closest === 'function' ? anchor.closest(FLOW_SELECTOR) : null
+      } catch {}
+      if (!flow) return null
+      const rows = []
+      for (let child = flow.firstChild; child; child = child.nextSibling) {
+        if (child.nodeType === 1 && child.getAttribute && child.getAttribute('data-chat-flow-kind')) rows.push(child)
+      }
+      const tail = rows.findIndex((row) => row === anchor || (typeof row.contains === 'function' && row.contains(anchor)))
+      if (tail < 0) return null
+      const turn = rows[tail].getAttribute('data-chat-turn')
+      const picked = []
+      for (let index = tail - 1; index >= 0; index -= 1) {
+        const row = rows[index]
+        const rowTurn = row.getAttribute('data-chat-turn')
+        if (turn && rowTurn !== null && rowTurn !== turn) break
+        if (row.getAttribute('data-chat-flow-kind') !== 'assistant-step') continue
+        if (row.getAttribute('data-chat-group-part') === 'reasoning') continue
+        if (row.hasAttribute('data-turn-process-hidden')) continue
+        if (row.hasAttribute('hidden')) continue
+        picked.unshift(row)
+      }
+      return picked.length ? picked : null
+    }
     /**
      * The reply's own page node: the chat record that holds this action row, else the
      * smallest ancestor that holds most of the reply's text.
@@ -957,10 +1014,10 @@ window.__ModuleLoader__.load({
      * @param {{ text: string }[]} plan
      * @param {number} [sourceLength] - the reply's Markdown length, a ceiling for the walk.
      * @param {string} [messageId]
-     * @returns {any} the element to read paragraphs from, or null.
+     * @returns {any} one element or a list of rows to read paragraphs from, or null.
      */
     function locateReplyRoot(anchor, plan, sourceLength, messageId) {
-      const info = { anchor: false, message: false, root: '', wanted: 0, total: 0, reason: '', live: false }
+      const info = { anchor: false, message: false, root: '', wanted: 0, total: 0, reason: '', live: false, rows: 0 }
       lastLookup = info
       const live = liveAnchor(messageId, anchor)
       if (live && live.isConnected) info.live = live !== anchor
@@ -984,6 +1041,8 @@ window.__ModuleLoader__.load({
         info.reason = 'empty-text'
         return null
       }
+      // A row that holds the whole reply by itself: other DSH builds put the prose and
+      // the actions in one record, and then the record is the answer.
       let messageNode = null
       try {
         messageNode = typeof anchor.closest === 'function' ? anchor.closest(MESSAGE_SELECTOR) : null
@@ -996,6 +1055,18 @@ window.__ModuleLoader__.load({
           info.root = 'message'
           info.reason = 'ok'
           return messageNode
+        }
+      }
+      // This build: the answer is in the turn's earlier assistant rows.
+      const rows = replyRows(anchor)
+      if (rows) {
+        const total = buildTextModel(rows).text.length
+        if (total >= wanted * 0.5) {
+          info.total = total
+          info.rows = rows.length
+          info.root = 'rows'
+          info.reason = 'ok'
+          return rows
         }
       }
       const ceiling = Math.max(wanted * 6 + 600, (Number(sourceLength) || 0) * 2.5)
@@ -1043,6 +1114,8 @@ window.__ModuleLoader__.load({
         api: Boolean(typeof CSS !== 'undefined' && CSS && CSS.highlights && typeof window.Highlight === 'function'),
         plan: plan.length,
         spans: spans.filter(Boolean).length,
+        miss: spans.map((span, index) => (span ? -1 : index)).filter((index) => index >= 0),
+        rows: info.rows || 0,
         root: info.root || '',
         reason: info.reason || '',
         messageNode: Boolean(info.message),
@@ -1062,7 +1135,7 @@ window.__ModuleLoader__.load({
     function describeMessage() {
       const anchor = readingSpot.anchor
       if (!anchor) return 'no-anchor'
-      const stop = readingSpot.root || null
+      const stop = rootsOf(readingSpot)[0] || null
       const parts = []
       let node = anchor
       for (let depth = 0; depth < 10 && node; depth += 1) {
@@ -1269,9 +1342,10 @@ window.__ModuleLoader__.load({
           paint: '',
           paused: false,
         }
-        if (root) {
+        const roots = Array.isArray(root) ? root : root ? [root] : []
+        for (const element of roots) {
           try {
-            root.addEventListener('click', onReadingClick)
+            element.addEventListener('click', onReadingClick)
           } catch {}
         }
         reportReading(messageId, plan, Boolean(anchor))
