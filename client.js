@@ -48,7 +48,7 @@ window.__ModuleLoader__.load({
     const SPEED_STEP = 0.1
     // Defaults dialled in against the real theme: 2.2x speech, a 20px pure-white
     // speaker. A stored choice always wins over these.
-    const DEFAULT_SETTINGS = { auto: true, provider: 'auto', voice: 'auto', speed: 2.2, iconSize: 20, iconColor: 'white', readCode: false, readTable: false }
+    const DEFAULT_SETTINGS = { auto: true, provider: 'auto', voice: 'auto', speed: 2.2, iconSize: 20, iconColor: 'white', readCode: false, readTable: false, highlight: false }
     // Prompts handed to the user for a fresh session. The model prompt makes the
     // next agent interview the user first (local or online? do you know the path,
     // or should I scan the disk?) instead of guessing. The debug prompt says fix
@@ -155,6 +155,8 @@ window.__ModuleLoader__.load({
 .dsr-ask-copy{padding:0;border:0;background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:12px;line-height:18px;cursor:pointer}
 .dsr-ask-copy:hover{color:var(--dsw-alias-label-primary)}
 .dsr-error{color:var(--dsw-alias-state-error-primary)}
+.dsr-reading{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 12%,transparent);box-shadow:0 0 0 1px color-mix(in srgb,var(--dsw-alias-state-business-primary) 26%,transparent);border-radius:6px;cursor:pointer;transition:background .12s ease,box-shadow .12s ease}
+.dsr-reading.dsr-reading-paused{background:color-mix(in srgb,var(--dsw-alias-label-tertiary) 13%,transparent);box-shadow:0 0 0 1px color-mix(in srgb,var(--dsw-alias-label-tertiary) 20%,transparent)}
 `
     const listeners = {
       settings: new Set(),
@@ -247,6 +249,8 @@ window.__ModuleLoader__.load({
         warmed = false
         warmHost()
       }
+      // Turning highlighting off takes the mark off the page without stopping the read.
+      if (patch && patch.highlight === false) clearReading()
       notify('settings')
     }
     function saveSettings() {
@@ -594,6 +598,202 @@ window.__ModuleLoader__.load({
     let warmed = false
     let pending = null
     /**
+     * The paragraph being read right now, when highlighting is on: which reply,
+     * the page nodes aligned to its paragraphs, and whether the reader paused it.
+     */
+    let readingSpot = { messageId: null, element: null, nodes: null, paused: false }
+    /** Where each reply's action row sits, so a read can find its own text on the page. */
+    const actionAnchors = new Map()
+    /**
+     * Split one reply into the paragraphs a reader sees, each with the chunks spoken
+     * for it, so the mark can follow the paragraph instead of the whole reply.
+     * @param {string} raw - the reply's Markdown.
+     * @param {{ readCode?: boolean, readTable?: boolean }} [options]
+     * @returns {{ text: string, chunks: string[] }[]}
+     */
+    function paragraphPlan(raw, options) {
+      const blocks = String(raw || '').split(/\n{2,}/)
+      const plan = []
+      for (const block of blocks) {
+        const clean = speakable(block, options)
+        if (!clean) continue
+        const chunks = chunkText(clean)
+        if (!chunks.length) continue
+        plan.push({ text: clean, chunks })
+      }
+      return plan
+    }
+    /**
+     * Text compared between the reply and the page: whitespace and punctuation off,
+     * so the two sides match even though one is Markdown and one is rendered.
+     * @param {unknown} value
+     * @returns {string}
+     */
+    function squash(value) {
+      return String(value || '')
+        .replace(/[\s\u200b]+/g, '')
+        .replace(/[，,。.、；;：:！!？?（）()【】\[\]「」『』“”"'《》<>—–~·|]/g, '')
+    }
+    /** The leaf block elements a reply renders into, in page order. */
+    const BLOCK_SELECTOR = 'p,li,h1,h2,h3,h4,h5,h6,blockquote,pre'
+    /**
+     * @param {any} root
+     * @returns {any[]} block elements that contain no other block element.
+     */
+    function blockElements(root) {
+      if (!root || typeof root.querySelectorAll !== 'function') return []
+      const leaves = []
+      for (const element of root.querySelectorAll(BLOCK_SELECTOR)) {
+        if (element.querySelector(BLOCK_SELECTOR)) continue
+        leaves.push(element)
+      }
+      return leaves
+    }
+    /**
+     * Lift a leaf to the block that best matches a paragraph's length: a list is one
+     * paragraph on the page, not its first line.
+     * @param {any} element
+     * @param {number} target - the paragraph's squashed length.
+     * @returns {any} the element to mark.
+     */
+    function widenToBlock(element, target) {
+      let best = element
+      let bestGap = Math.abs(squash(element.textContent).length - target)
+      const names = ['UL', 'OL', 'LI', 'BLOCKQUOTE', 'TD', 'TR', 'TBODY', 'TABLE']
+      let parent = element.parentElement
+      for (let depth = 0; depth < 3 && parent; depth += 1) {
+        if (!names.includes(parent.tagName)) break
+        const gap = Math.abs(squash(parent.textContent).length - target)
+        if (gap >= bestGap) break
+        best = parent
+        bestGap = gap
+        parent = parent.parentElement
+      }
+      return best
+    }
+    /**
+     * Find the page elements one reply rendered into, in the same order as its
+     * paragraphs. The walk starts at the reply's own action row, so it can never
+     * reach into a neighbouring message.
+     * @param {any} anchor - that reply's action-row button.
+     * @param {{ text: string }[]} plan
+     * @param {number} [sourceLength] - the reply's Markdown length, a ceiling for the walk.
+     * @returns {any[]|null} one entry per paragraph, null where nothing matched.
+     */
+    function replyNodes(anchor, plan, sourceLength) {
+      if (!anchor || !anchor.isConnected || !plan.length) return null
+      const wanted = plan.reduce((sum, para) => sum + squash(para.text).length, 0)
+      if (!wanted) return null
+      // Rendered text can be a little longer than the Markdown it came from, never
+      // several times longer: a container that big is not this reply, and marking
+      // inside it would land on somebody else's paragraph.
+      const ceiling = Math.max(wanted * 6 + 600, (Number(sourceLength) || 0) * 2.5)
+      let found = null
+      let fallback = null
+      let node = anchor
+      for (let depth = 0; depth < 12 && node; depth += 1) {
+        node = node.parentElement
+        if (!node) break
+        const leaves = blockElements(node)
+        if (!leaves.length) continue
+        const total = leaves.reduce((sum, element) => sum + squash(element.textContent).length, 0)
+        if (total > ceiling) break
+        if (total >= wanted * 0.5) fallback = leaves
+        // The smallest ancestor that holds (nearly) the whole reply is its body: a
+        // reply rendered in two blocks stops here one level above the last block.
+        if (total >= wanted * 0.9) {
+          found = leaves
+          break
+        }
+      }
+      found = found || fallback
+      if (!found) return null
+      const aligned = plan.map(() => null)
+      // Match from the end backwards: the last paragraph sits right beside the action
+      // row, so the walk starts at this reply's own text and only reaches earlier
+      // messages if the reply really is that long.
+      let cursor = found.length - 1
+      for (let index = plan.length - 1; index >= 0; index -= 1) {
+        const flat = squash(plan[index].text)
+        const needle = flat.slice(0, 12)
+        if (!needle) continue
+        for (let i = cursor; i >= 0; i -= 1) {
+          const pageText = squash(found[i].textContent)
+          // A list paragraph is the whole list on the page but only its first item
+          // in the DOM, so accept an element whose text starts that paragraph too.
+          if (!pageText.includes(needle) && !(pageText.length >= 3 && needle.startsWith(pageText))) continue
+          aligned[index] = widenToBlock(found[i], flat.length)
+          cursor = i - 1
+          break
+        }
+      }
+      // Nothing matched: report "no idea" instead of an aligned-but-empty list, so a
+      // read never keeps half a highlight plan around.
+      return aligned.some((element) => element) ? aligned : null
+    }
+    /** Take the reading mark off whatever wears it. */
+    function clearReading() {
+      const element = readingSpot.element
+      if (element) {
+        try {
+          element.classList.remove('dsr-reading', 'dsr-reading-paused')
+          element.removeEventListener('click', onReadingClick)
+        } catch {}
+      }
+      readingSpot = { messageId: null, element: null, nodes: null, paused: false }
+    }
+    /** Mark the paragraph at `index`; nothing matched means nothing is marked. */
+    function markReading(index) {
+      const element = readingSpot.nodes ? readingSpot.nodes[index] : null
+      if (element === readingSpot.element) return
+      const previous = readingSpot.element
+      if (previous) {
+        try {
+          previous.classList.remove('dsr-reading', 'dsr-reading-paused')
+          previous.removeEventListener('click', onReadingClick)
+        } catch {}
+      }
+      readingSpot.element = element || null
+      readingSpot.paused = false
+      if (!element) return
+      try {
+        element.classList.add('dsr-reading')
+        element.addEventListener('click', onReadingClick)
+      } catch {}
+    }
+    /**
+     * A click on the paragraph being read pauses it; the next click carries on from
+     * where it stopped, reusing the audio already synthesized for that sentence.
+     * @param {any} event
+     */
+    function onReadingClick(event) {
+      const selection = typeof window.getSelection === 'function' ? window.getSelection() : null
+      if (selection && !selection.isCollapsed && String(selection).trim()) return
+      if (!audio) return
+      event.preventDefault()
+      event.stopPropagation()
+      const element = readingSpot.element
+      if (audio.paused) {
+        readingSpot.paused = false
+        if (element) {
+          try {
+            element.classList.remove('dsr-reading-paused')
+          } catch {}
+        }
+        void audio.play().catch(() => {})
+        return
+      }
+      readingSpot.paused = true
+      try {
+        audio.pause()
+      } catch {}
+      if (element) {
+        try {
+          element.classList.add('dsr-reading-paused')
+        } catch {}
+      }
+    }
+    /**
      * Ask the Host to start its synthesizer now, so a first click does not wait
      * for the interpreter and the TLS session. Runs once per page load.
      */
@@ -614,6 +814,7 @@ window.__ModuleLoader__.load({
     /** Stop whatever is playing and retire the in-flight synthesis. */
     function halt() {
       generation += 1
+      clearReading()
       if (pending) {
         try {
           pending.abort()
@@ -725,19 +926,50 @@ window.__ModuleLoader__.load({
      * @param {{ voice?: string, speed?: number }} [options]
      */
     async function speak(messageId, rawText, options) {
-      const text = speakable(rawText, { readCode: settings.readCode, readTable: settings.readTable })
-      if (!text) {
+      const reading = { readCode: settings.readCode, readTable: settings.readTable }
+      // Highlighting works paragraph by paragraph, so the plan is built per
+      // paragraph; with it off, the whole reply is spoken as one text as before.
+      const plan = settings.highlight ? paragraphPlan(rawText, reading) : []
+      const chunks = []
+      const owners = []
+      let whole = ''
+      if (plan.length) {
+        plan.forEach((para, index) => {
+          whole += `${para.text}\n`
+          for (const chunk of para.chunks) {
+            chunks.push(chunk)
+            owners.push(index)
+          }
+        })
+      } else {
+        const text = speakable(rawText, reading)
+        if (!text) {
+          updateEngine({ error: '这条回答没有可朗读的文字（可能只有代码或表格）' })
+          return
+        }
+        whole = text
+        for (const chunk of chunkText(text)) {
+          chunks.push(chunk)
+          owners.push(-1)
+        }
+      }
+      if (!chunks.length) {
         updateEngine({ error: '这条回答没有可朗读的文字（可能只有代码或表格）' })
         return
       }
       halt()
       const expected = generation
-      const voice = resolveVoice(text, (options && options.voice) || settings.voice)
+      const voice = resolveVoice(whole, (options && options.voice) || settings.voice)
       // Before the catalog lands we do not know which engines this machine has,
       // so let the Host pick instead of naming the fallback engine.
       const provider = catalog.rows.length ? activeProvider(settings).id : 'auto'
       const speed = options && typeof options.speed === 'number' ? options.speed : settings.speed
-      const chunks = chunkText(text)
+      if (plan.length) {
+        const anchor = actionAnchors.get(messageId) || (options && options.element) || null
+        readingSpot = { messageId, element: null, nodes: replyNodes(anchor, plan, String(rawText || '').length), paused: false }
+      } else {
+        clearReading()
+      }
       const controller = new AbortController()
       pending = controller
       updateEngine({ status: 'preparing', messageId, error: '' })
@@ -753,6 +985,7 @@ window.__ModuleLoader__.load({
           const url = await next
           if (expected !== generation) return
           if (index + 1 < chunks.length) next = startChunk(chunks[index + 1])
+          if (owners[index] >= 0) markReading(owners[index])
           await playUrl(url, speed, expected)
           if (expected !== generation) return
         }
@@ -763,6 +996,7 @@ window.__ModuleLoader__.load({
         updateEngine({ status: 'idle', messageId: null, error: message })
       } finally {
         if (pending === controller) pending = null
+        if (expected === generation) clearReading()
       }
     }
     // ---------------------------------------------------------------------
@@ -827,6 +1061,17 @@ window.__ModuleLoader__.load({
       // arrow appears once (at the end of the conversation) and the effects do
       // not multiply with every message in the transcript.
       const isLatest = latestKey.startsWith(`${props.messageId}\u0000`)
+      // Every row publishes where it sits, so a read can find its own paragraphs on
+      // the page whether it was started from this button or by auto-read.
+      useEffect(() => {
+        const element = buttonRef.current
+        if (!element || !props.messageId) return undefined
+        actionAnchors.set(props.messageId, element)
+        return () => {
+          if (actionAnchors.get(props.messageId) === element) actionAnchors.delete(props.messageId)
+          if (readingSpot.messageId === props.messageId) clearReading()
+        }
+      }, [props.messageId])
       useEffect(() => {
         if (!isLatest) return undefined
         void loadCatalog().then(() => warmHost())
@@ -1028,8 +1273,8 @@ window.__ModuleLoader__.load({
               ),
             )
           : null
-      const readingRow = (key, label, note) => {
-        const value = key === 'readCode' ? current.readCode : current.readTable
+      const readingRow = (key, label, note, onText, offText) => {
+        const value = Boolean(current[key])
         return h(
           'div',
           { className: 'dsr-row' },
@@ -1046,10 +1291,11 @@ window.__ModuleLoader__.load({
             h('span', { className: 'dsr-knob' }),
             h('span', null, label),
           ),
-          h('span', { className: 'dsr-note' }, value ? '念' : '跳过'),
+          h('span', { className: 'dsr-note' }, value ? onText || '念' : offText || '跳过'),
         )
       }
       const readingRows = () => [
+        readingRow('highlight', '高亮正在念的段落', '念到哪段就把那整段标出来；点高亮的地方暂停，再点一下继续', '开', '关'),
         readingRow('readCode', '读代码块', '连 ``` 里的代码、行内代码也念出来'),
         readingRow('readTable', '读表格', '表格按行念，单元格之间用逗号隔开'),
       ]
@@ -1260,6 +1506,7 @@ window.__ModuleLoader__.load({
       if (typeof saved.iconColor === 'string' && ICON_COLORS.some((color) => color.id === saved.iconColor)) {
         next.iconColor = saved.iconColor
       }
+      if (typeof saved.highlight === 'boolean') next.highlight = saved.highlight
       return next
     }
     return {
