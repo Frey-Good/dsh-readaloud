@@ -395,6 +395,15 @@ window.__ModuleLoader__.load({
             finalHead: finalText.slice(0, 36),
           })
         }
+        const flow = []
+        for (const node of nodes) {
+          if (!node) continue
+          const data = node.data && typeof node.data === 'object' ? node.data : null
+          const source = data && data.source
+          flow.push(
+            `${node.kind || '?'}|${(source && source.kind) || ''}|${node.groupTree || ''}|${blocksText(data && data.blocks).length}`,
+          )
+        }
         void fetch(`${BASE}/debug`, {
           method: 'POST',
           credentials: 'same-origin',
@@ -404,10 +413,27 @@ window.__ModuleLoader__.load({
             clicked: messageId,
             textLen: text.length,
             textHead: text.slice(0, 120),
+            flow: flow.join(' ; '),
             steps,
           }),
         }).catch(() => {})
       } catch {}
+    }
+    /**
+     * Whether a record is one of the user's own messages — the boundary a reply is
+     * read between. Several shapes are accepted because they come from different
+     * layers: the input record's `data.source`, the group tree, or the kind.
+     * @param {any} node - one Chat record.
+     * @returns {boolean} true when this record is a user message.
+     */
+    function isUserInput(node) {
+      const data = node.data
+      if (data && typeof data === 'object') {
+        const source = data.source
+        if (source && typeof source === 'object' && source.kind === 'user') return true
+      }
+      if (node.groupTree === 'input') return true
+      return node.kind === 'user'
     }
     /**
      * The grouping key of one reply. Every model step inside a reply carries its
@@ -431,12 +457,30 @@ window.__ModuleLoader__.load({
       const key = snapshot && typeof snapshot === 'object' ? snapshot : null
       if (key && indexCache.has(key)) return indexCache.get(key)
       const texts = new Map()
-      /** Text accumulated per turn (or per message when a node carries no turn). */
+      /** Text accumulated per reply (or per turn when no user input is visible). */
       const buckets = new Map()
       /** Every assistant step seen, in order, with the bucket its text went into. */
       const owners = []
+      const nodes = []
+      let userInputs = 0
       for (const node of chatNodes(snapshot)) {
-        if (!node || node.kind !== ASSISTANT_STEP || !node.data) continue
+        if (!node) continue
+        nodes.push(node)
+        if (isUserInput(node)) userInputs += 1
+      }
+      // One reply runs from the user's question to the next one, and may cover
+      // several turns: a background job finishing mid-answer starts a new turn
+      // without any question in between, and DSH still renders both halves as one
+      // block. Grouping on the question keeps those halves together; when the
+      // snapshot exposes no user nodes at all we fall back to the turn, and then
+      // to the message, so nothing ever collapses into the whole transcript.
+      let group = 0
+      for (const node of nodes) {
+        if (isUserInput(node)) {
+          group += 1
+          continue
+        }
+        if (node.kind !== ASSISTANT_STEP || !node.data) continue
         const data = node.data
         const final = data.finalNode
         if (!final || !final.messageId) continue
@@ -448,11 +492,10 @@ window.__ModuleLoader__.load({
         const stepText = blocksText(data.blocks)
         const finalText = blocksText(final.blocks)
         const text = finalText.length >= stepText.length ? finalText : stepText
-        // One reply is one turn, but every model step inside it gets its own
-        // message id: an answer that spoke, ran a tool and spoke again renders as
-        // several messages in a single bubble. Reading follows the turn, so the
-        // steps before the last one are not dropped.
-        const bucket = turnKeyOf(node) || `msg:${final.messageId}`
+        // Every model step inside one reply carries its own message id: an answer
+        // that spoke, ran a tool and spoke again renders as several messages in a
+        // single block. Reading follows the reply, not the last message.
+        const bucket = userInputs > 0 ? `ask:${group}` : turnKeyOf(node) || `msg:${final.messageId}`
         if (text) appendText(buckets, bucket, text)
         owners.push({
           messageId: final.messageId,
