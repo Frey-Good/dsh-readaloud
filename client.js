@@ -651,7 +651,7 @@ window.__ModuleLoader__.load({
     const PAUSED_HIGHLIGHT = 'dsr-reading-paused'
     /** Inside a reply this is chrome, never prose: buttons, media, hidden copies. */
     const SKIP_SELECTOR =
-      'button,svg,style,script,noscript,template,img,video,audio,canvas,iframe,[hidden],[aria-hidden="true"],[data-variant="think"]'
+      'button,svg,style,script,noscript,template,img,video,audio,canvas,iframe,[hidden],[aria-hidden="true"],[data-variant="think"],[data-code-block-banner]'
     /** Only used when the Highlight API is missing and a block has to wear a class. */
     const BLOCK_SELECTOR = 'p,li,h1,h2,h3,h4,h5,h6,blockquote,pre,td,th,dt,dd'
     /** The chat record that owns one reply: the action row always sits inside it. */
@@ -744,29 +744,118 @@ window.__ModuleLoader__.load({
       }
     }
     /**
+     * The model span a page element covers.
+     * @param {{ map: any[] }} model
+     * @param {any} element
+     * @returns {{ start: number, end: number }|null}
+     */
+    function spanOfElement(model, element) {
+      if (!element || typeof element.contains !== 'function') return null
+      let start = -1
+      let end = -1
+      for (let index = 0; index < model.map.length; index += 1) {
+        const entry = model.map[index]
+        if (!entry || !entry.node || !element.contains(entry.node)) continue
+        if (start < 0) start = index
+        end = index + 1
+      }
+      return start < 0 ? null : { start, end }
+    }
+    /**
+     * The element around a character, sized like the paragraph it belongs to. A code
+     * block carries chrome the Markdown has not got — a language banner, one span per
+     * line — so exact text is not always there; the block itself always is.
+     * @param {{ map: any[] }} model
+     * @param {number} at
+     * @param {number} wanted - the paragraph's length in compared characters.
+     * @returns {{ start: number, end: number }|null}
+     */
+    function elementSpan(model, at, wanted) {
+      const entry = model.map[at]
+      if (!entry || !entry.node) return null
+      const ceiling = Math.max(wanted * 3, 60)
+      let best = null
+      let element = entry.node.parentElement || null
+      for (let depth = 0; element && depth < 6; depth += 1) {
+        const span = spanOfElement(model, element)
+        if (span) {
+          const length = span.end - span.start
+          if (length > ceiling) break
+          // The block that looks most like the paragraph wins: a line span is too
+          // small, a whole section too big, the code block just right.
+          const gap = Math.abs(length - wanted)
+          if (!best || gap < best.gap) best = { span, gap, length }
+        }
+        element = element.parentElement
+      }
+      return best ? best.span : null
+    }
+    /**
      * Where each paragraph sits in the reply's text. Matched forwards, so a repeated
-     * sentence keeps its order; a paragraph the page does not show stays null.
+     * sentence keeps its order. A paragraph the page does not show exactly — a code
+     * block with its banner, a shortened block — is matched by its opening words and
+     * painted as the block they sit in; one with nothing to match at all stays null.
      * @param {{ text: string }} model
      * @param {{ text: string }[]} plan
-     * @returns {({ start: number, end: number }|null)[]}
+     * @returns {({ start: number, end: number }|null)[]} spans, with `.soft` naming the
+     *   ones found by a fallback rather than exactly.
      */
     function spansFor(model, plan) {
       const spans = []
+      const soft = []
       let cursor = 0
-      for (const para of plan) {
-        const flat = squash(para.text)
+      for (let index = 0; index < plan.length; index += 1) {
+        const flat = squash(plan[index].text)
         if (!flat) {
           spans.push(null)
           continue
         }
         const at = model.text.indexOf(flat, cursor)
-        if (at < 0) {
-          spans.push(null)
+        if (at >= 0) {
+          spans.push({ start: at, end: at + flat.length })
+          cursor = at + flat.length
           continue
         }
-        spans.push({ start: at, end: at + flat.length })
-        cursor = at + flat.length
+        // The page decorates this text (a code block's banner and line spans), so the
+        // exact paragraph is not there: find its opening words and take their block.
+        let lead = -1
+        for (const length of [24, 16, 12, 8]) {
+          if (flat.length <= length) continue
+          const hit = model.text.indexOf(flat.slice(0, length), cursor)
+          if (hit >= 0) {
+            lead = hit
+            break
+          }
+        }
+        const span = lead >= 0 ? elementSpan(model, lead, flat.length) : null
+        if (span && span.end > cursor) {
+          spans.push(span)
+          soft.push(index)
+          cursor = span.end
+          continue
+        }
+        spans.push(null)
       }
+      // Anything still missing sits between two paragraphs the page does show: paint
+      // what lies between them, as long as the gap is the size of a paragraph and not
+      // half the reply.
+      for (let index = 0; index < spans.length; index += 1) {
+        if (spans[index]) continue
+        let before = index - 1
+        while (before >= 0 && !spans[before]) before -= 1
+        let after = index + 1
+        while (after < spans.length && !spans[after]) after += 1
+        const start = before >= 0 ? spans[before].end : 0
+        const end = after < spans.length ? spans[after].start : model.text.length
+        const limit = Math.max(600, squash(plan[index].text).length * 4)
+        if (end > start && end - start <= limit) {
+          spans[index] = { start, end }
+          soft.push(index)
+        }
+      }
+      try {
+        Object.defineProperty(spans, 'soft', { value: soft, enumerable: false })
+      } catch {}
       return spans
     }
     /**
@@ -1115,6 +1204,7 @@ window.__ModuleLoader__.load({
         plan: plan.length,
         spans: spans.filter(Boolean).length,
         miss: spans.map((span, index) => (span ? -1 : index)).filter((index) => index >= 0),
+        soft: (spans.soft || []).length,
         rows: info.rows || 0,
         root: info.root || '',
         reason: info.reason || '',
