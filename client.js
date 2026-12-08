@@ -163,6 +163,8 @@ window.__ModuleLoader__.load({
     }
     let settings = { ...DEFAULT_SETTINGS }
     let engine = { status: 'idle', messageId: null, error: '' }
+    /** Temporary probe state: the Chat snapshot last seen by an action row. */
+    let debugSnapshot = null
     /**
      * Speech engines the Host offers: which ones work on this machine and which
      * voices each has. Filled from `/providers`; the edge list below is only the
@@ -360,6 +362,51 @@ window.__ModuleLoader__.load({
         return
       }
       texts.set(messageId, `${seen}\n\n${text}`)
+    }
+    /**
+     * Temporary probe: report which assistant steps exist behind one reply, so we
+     * can see why an interrupted answer started mid-way. Removed once settled.
+     * @param {string} messageId
+     * @param {string} text
+     */
+    function debugDump(messageId, text) {
+      try {
+        const nodes =
+          debugSnapshot && debugSnapshot.nodes && typeof debugSnapshot.nodes.values === 'function'
+            ? debugSnapshot.nodes.values() || []
+            : []
+        const steps = []
+        for (const node of nodes) {
+          if (!node || node.kind !== ASSISTANT_STEP || !node.data) continue
+          const data = node.data
+          const final = data.finalNode
+          const stepText = blocksText(data.blocks)
+          const finalText = blocksText(final && final.blocks)
+          steps.push({
+            step: data.step,
+            status: data.status,
+            msg: final ? final.messageId : null,
+            seq: final ? final.seq : null,
+            t: typeof data.time === 'number' ? data.time : null,
+            stepLen: stepText.length,
+            finalLen: finalText.length,
+            stepHead: stepText.slice(0, 36),
+            finalHead: finalText.slice(0, 36),
+          })
+        }
+        void fetch(`${BASE}/debug`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            at: new Date().toISOString(),
+            clicked: messageId,
+            textLen: text.length,
+            textHead: text.slice(0, 120),
+            steps,
+          }),
+        }).catch(() => {})
+      } catch {}
     }
     /**
      * @param {any} snapshot
@@ -747,7 +794,12 @@ window.__ModuleLoader__.load({
     /** One answer's speaker button, beside copy and the feedback thumbs. */
     function ReadAloudAction(props) {
       const useChat = typeof props.useChat === 'function' ? props.useChat : useNoChat
-      const text = useChat((snapshot) => answerText(snapshot, props.messageId))
+      const text = useChat((snapshot) => {
+        // Temporary: keep the last snapshot so the probe below can report which
+        // steps exist behind one reply. Removed once the extraction is settled.
+        if (snapshot && typeof snapshot === 'object') debugSnapshot = snapshot
+        return answerText(snapshot, props.messageId)
+      })
       const latestKey = useChat((snapshot) => {
         const latest = latestAnswer(snapshot)
         return latest ? `${latest.messageId}\u0000${latest.time}` : ''
@@ -875,7 +927,10 @@ window.__ModuleLoader__.load({
           disabled: !text && !busy,
           onClick: () => {
             if (busy) halt()
-            else void speak(props.messageId, text)
+            else {
+              debugDump(props.messageId, text)
+              void speak(props.messageId, text)
+            }
           },
         },
         h(SpeakerGlyph, { active: busy }),

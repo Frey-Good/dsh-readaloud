@@ -25,6 +25,7 @@ const SPEAK_PATH = `${BASE}/speak`
 const PROVIDERS_PATH = `${BASE}/providers`
 const STATUS_PATH = `${BASE}/status`
 const WARM_PATH = `${BASE}/warm`
+const DEBUG_PATH = `${BASE}/debug`
 const MAX_TEXT = 12000
 const CACHE_KEEP = 240
 const AUDIO_FILE = /\.(mp3|wav|m4a|aac|ogg|opus|flac|webm)$/i
@@ -400,6 +401,37 @@ function warmHandler(ctx) {
 }
 
 /**
+ * Temporary probe route: the browser posts what it extracted for one reply and
+ * the Host appends it to ~/.dsh/readaloud-debug.jsonl. Removed once the
+ * extraction is settled.
+ * @param {any} ctx
+ */
+function debugHandler(ctx) {
+  return async (request, response) => {
+    if (!admit(ctx, request, response)) return
+    if (request.method !== 'POST') {
+      response.writeHead(405, { allow: 'POST' })
+      response.end()
+      return
+    }
+    let body = ''
+    try {
+      for await (const chunk of request) {
+        body += chunk
+        if (body.length > 400000) break
+      }
+      const file = path.join(os.homedir(), '.dsh', 'readaloud-debug.jsonl')
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      fs.appendFileSync(file, `${new Date().toISOString()} ${body.replace(/\s+/g, ' ').slice(0, 200000)}\n`)
+      response.writeHead(204, { 'cache-control': 'no-store' })
+      response.end()
+    } catch (error) {
+      sendError(response, 500, error instanceof Error ? error.message : String(error))
+    }
+  }
+}
+
+/**
  * Register the routes for the lifetime of this plugin.
  * @param {any} ctx
  */
@@ -408,5 +440,6 @@ export function apply(ctx) {
   ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: PROVIDERS_PATH, handler: providersHandler(ctx) }))
   ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: STATUS_PATH, handler: statusHandler(ctx) }))
   ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: WARM_PATH, handler: warmHandler(ctx) }))
+  ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: DEBUG_PATH, handler: debugHandler(ctx) }))
   ctx.effect(() => () => disposeProviders())
 }
