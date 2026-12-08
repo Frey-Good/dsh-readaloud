@@ -387,6 +387,7 @@ window.__ModuleLoader__.load({
             status: data.status,
             msg: final ? final.messageId : null,
             seq: final ? final.seq : null,
+            turn: turnKeyOf(node),
             t: typeof data.time === 'number' ? data.time : null,
             stepLen: stepText.length,
             finalLen: finalText.length,
@@ -409,6 +410,20 @@ window.__ModuleLoader__.load({
       } catch {}
     }
     /**
+     * The grouping key of one reply. Every model step inside a reply carries its
+     * own message id but the same turn, so the turn is what a reply spans.
+     * @param {any} node - one Chat record.
+     * @returns {string} `turn:<n>`, or '' when the record carries no turn.
+     */
+    function turnKeyOf(node) {
+      const location = node && node.location
+      const turn = location && location.turn
+      if (!turn || typeof turn !== 'object') return ''
+      const id = typeof turn.turn === 'number' || typeof turn.turn === 'string' ? turn.turn : turn.id
+      if (id === undefined || id === null) return ''
+      return `turn:${id}`
+    }
+    /**
      * @param {any} snapshot
      * @returns {{ texts: Map<string, string>, latest: { messageId: string, time: number, text: string }|null }}
      */
@@ -416,8 +431,10 @@ window.__ModuleLoader__.load({
       const key = snapshot && typeof snapshot === 'object' ? snapshot : null
       if (key && indexCache.has(key)) return indexCache.get(key)
       const texts = new Map()
-      let latestId = null
-      let latestTime = 0
+      /** Text accumulated per turn (or per message when a node carries no turn). */
+      const buckets = new Map()
+      /** Every assistant step seen, in order, with the bucket its text went into. */
+      const owners = []
       for (const node of chatNodes(snapshot)) {
         if (!node || node.kind !== ASSISTANT_STEP || !node.data) continue
         const data = node.data
@@ -431,13 +448,27 @@ window.__ModuleLoader__.load({
         const stepText = blocksText(data.blocks)
         const finalText = blocksText(final.blocks)
         const text = finalText.length >= stepText.length ? finalText : stepText
-        if (!text) continue
-        appendText(texts, final.messageId, text)
-        if (data.status === 'running') continue
-        const time = typeof data.time === 'number' ? data.time : 0
-        if (!latestId || time >= latestTime) {
-          latestId = final.messageId
-          latestTime = time
+        // One reply is one turn, but every model step inside it gets its own
+        // message id: an answer that spoke, ran a tool and spoke again renders as
+        // several messages in a single bubble. Reading follows the turn, so the
+        // steps before the last one are not dropped.
+        const bucket = turnKeyOf(node) || `msg:${final.messageId}`
+        if (text) appendText(buckets, bucket, text)
+        owners.push({
+          messageId: final.messageId,
+          bucket,
+          status: data.status,
+          time: typeof data.time === 'number' ? data.time : 0,
+        })
+      }
+      for (const owner of owners) texts.set(owner.messageId, buckets.get(owner.bucket) || '')
+      let latestId = null
+      let latestTime = 0
+      for (const owner of owners) {
+        if (owner.status === 'running') continue
+        if (!latestId || owner.time >= latestTime) {
+          latestId = owner.messageId
+          latestTime = owner.time
         }
       }
       let latest = latestId ? { messageId: latestId, time: latestTime, text: texts.get(latestId) || '' } : null
