@@ -603,7 +603,7 @@ window.__ModuleLoader__.load({
      * The paragraph being read right now, when highlighting is on: which reply,
      * the page nodes aligned to its paragraphs, and whether the reader paused it.
      */
-    let readingSpot = { messageId: null, root: null, model: null, plan: [], spans: [], range: null, rects: null, element: null, paint: '', paused: false }
+    let readingSpot = { messageId: null, anchor: null, root: null, model: null, plan: [], spans: [], range: null, rects: null, element: null, paint: '', paused: false }
     /** Where each reply's action row sits, so a read can find its own text on the page. */
     const actionAnchors = new Map()
     /**
@@ -907,21 +907,77 @@ window.__ModuleLoader__.load({
       publishReading(spot.range, true)
     }
     /**
-     * The reply's own page node: the chat record that holds this action row, else the
-     * smallest ancestor that holds most of the reply's text.
-     * @param {any} anchor
-     * @param {{ text: string }[]} plan
-     * @param {number} [sourceLength] - the reply's Markdown length, a ceiling for the walk.
-     * @returns {any} the element to read paragraphs from, or null.
+     * The live action button for a reply. The node a row published when it mounted can
+     * already be detached by the time a read starts — React hands out a new button on
+     * re-render — so the page itself is asked for the current one.
+     * @param {string} messageId
+     * @param {any} stored
+     * @returns {any}
      */
-    function locateReplyRoot(anchor, plan, sourceLength) {
-      const info = { anchor: false, message: false, root: '', wanted: 0, total: 0, reason: '' }
-      lastLookup = info
-      if (!anchor || !anchor.isConnected) {
-        info.reason = 'no-anchor'
+    function liveAnchor(messageId, stored) {
+      if (stored && stored.isConnected) return stored
+      if (!messageId || typeof document === 'undefined' || typeof document.querySelector !== 'function') {
+        return stored || null
+      }
+      try {
+        const id = String(messageId).replace(/["\\]/g, '')
+        const found = document.querySelector(`button.dsr-action[data-dsr-message="${id}"]`)
+        if (found) return found
+      } catch {}
+      return stored || null
+    }
+    /**
+     * Last resort when the action row is gone (a virtualised transcript): the reply
+     * whose text ends with this plan's closing paragraph.
+     * @param {{ text: string }[]} plan
+     * @returns {any} the reply's page node, or null.
+     */
+    function replyByText(plan) {
+      if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return null
+      let tail = ''
+      for (let index = plan.length - 1; index >= 0 && !tail; index -= 1) {
+        tail = squash(plan[index].text).slice(0, 24)
+      }
+      if (!tail) return null
+      let nodes = []
+      try {
+        nodes = Array.from(document.querySelectorAll(MESSAGE_SELECTOR))
+      } catch {
         return null
       }
+      for (let index = nodes.length - 1; index >= 0; index -= 1) {
+        if (buildTextModel(nodes[index]).text.includes(tail)) return nodes[index]
+      }
+      return null
+    }
+    /**
+     * The reply's own page node: the chat record that holds this action row, else the
+     * smallest ancestor that holds most of the reply's text.
+     * @param {any} anchor - the action row's button, possibly already detached.
+     * @param {{ text: string }[]} plan
+     * @param {number} [sourceLength] - the reply's Markdown length, a ceiling for the walk.
+     * @param {string} [messageId]
+     * @returns {any} the element to read paragraphs from, or null.
+     */
+    function locateReplyRoot(anchor, plan, sourceLength, messageId) {
+      const info = { anchor: false, message: false, root: '', wanted: 0, total: 0, reason: '', live: false }
+      lastLookup = info
+      const live = liveAnchor(messageId, anchor)
+      if (live && live.isConnected) info.live = live !== anchor
+      if (!live || !live.isConnected) {
+        const byText = replyByText(plan)
+        if (byText) {
+          info.root = 'text'
+          info.total = buildTextModel(byText).text.length
+          info.reason = 'ok'
+          return byText
+        }
+        info.reason = live ? 'detached-anchor' : 'no-anchor'
+        return null
+      }
+      anchor = live
       info.anchor = true
+      info.node = live
       const wanted = plan.reduce((sum, para) => sum + squash(para.text).length, 0)
       info.wanted = wanted
       if (!wanted) {
@@ -993,27 +1049,33 @@ window.__ModuleLoader__.load({
         wanted: info.wanted || 0,
         total: info.total || 0,
         text: spot.model ? spot.model.text.length : 0,
-        chain: describeMessage(anchored),
+        live: Boolean(info.live),
+        chain: describeMessage(),
       }
       const query = encodeURIComponent(JSON.stringify(payload))
       fetch(`${BASE}/report?data=${query}`, { credentials: 'same-origin' }).catch(() => {})
     }
     /**
-     * A compact picture of where the action row sits, for when look-up finds nothing.
-     * @param {boolean} anchored
+     * A compact picture of where the reply sits, for when look-up finds nothing.
      * @returns {string}
      */
-    function describeMessage(anchored) {
-      const anchor = anchored ? actionAnchors.get(readingSpot.messageId) : null
+    function describeMessage() {
+      const anchor = readingSpot.anchor
       if (!anchor) return 'no-anchor'
+      const stop = readingSpot.root || null
       const parts = []
       let node = anchor
-      for (let depth = 0; depth < 8 && node; depth += 1) {
+      for (let depth = 0; depth < 10 && node; depth += 1) {
         const tag = String(node.tagName || '?').toLowerCase()
         const cls = String(node.className || '').split(' ')[0]
         const slot = node.getAttribute ? node.getAttribute('data-slot') : ''
         const chars = buildTextModel(node).text.length
-        parts.push(`${tag}${cls ? '.' + cls : ''}${slot ? '[' + slot + ']' : ''}#${chars}`)
+        parts.push(
+          `${tag}${cls ? '.' + cls : ''}${slot ? '[' + slot + ']' : ''}#${chars}${
+            node.isConnected ? '' : '!detached'
+          }`,
+        )
+        if (node === stop) break
         node = node.parentElement
       }
       return parts.join(' < ')
@@ -1190,11 +1252,13 @@ window.__ModuleLoader__.load({
       const provider = catalog.rows.length ? activeProvider(settings).id : 'auto'
       const speed = options && typeof options.speed === 'number' ? options.speed : settings.speed
       if (plan.length) {
-        const anchor = actionAnchors.get(messageId) || (options && options.element) || null
-        const root = locateReplyRoot(anchor, plan, String(rawText || '').length)
+        const stored = actionAnchors.get(messageId) || (options && options.element) || null
+        const root = locateReplyRoot(stored, plan, String(rawText || '').length, messageId)
+        const anchor = (lastLookup && lastLookup.node) || stored
         const model = root ? buildTextModel(root) : null
         readingSpot = {
           messageId,
+          anchor,
           root: root || null,
           model,
           plan,
@@ -1306,16 +1370,20 @@ window.__ModuleLoader__.load({
       // not multiply with every message in the transcript.
       const isLatest = latestKey.startsWith(`${props.messageId}\u0000`)
       // Every row publishes where it sits, so a read can find its own paragraphs on
-      // the page whether it was started from this button or by auto-read.
+      // the page whether it was started from this button or by auto-read. React may
+      // hand back a fresh button node on any render, so publish on every render: the
+      // entry this row leaves behind must be the node the page is showing now.
       useEffect(() => {
         const element = buttonRef.current
-        if (!element || !props.messageId) return undefined
+        if (!element || !props.messageId) return
         actionAnchors.set(props.messageId, element)
-        return () => {
-          if (actionAnchors.get(props.messageId) === element) actionAnchors.delete(props.messageId)
+      })
+      useEffect(
+        () => () => {
           if (readingSpot.messageId === props.messageId) clearReading()
-        }
-      }, [props.messageId])
+        },
+        [props.messageId],
+      )
       useEffect(() => {
         if (!isLatest) return undefined
         void loadCatalog().then(() => warmHost())
@@ -1420,6 +1488,9 @@ window.__ModuleLoader__.load({
           type: 'button',
           className: 'dsr-action',
           ref: buttonRef,
+          // A live handle the page itself can be searched by: the node this row held
+          // when it mounted may already be swapped out by the time a read starts.
+          'data-dsr-message': props.messageId,
           title: label,
           'aria-label': label,
           'aria-pressed': busy,
