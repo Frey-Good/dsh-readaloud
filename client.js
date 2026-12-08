@@ -341,6 +341,27 @@ window.__ModuleLoader__.load({
      */
     const indexCache = new WeakMap()
     /**
+     * Merge one step's text into its message's text. A later step may repeat what
+     * an earlier one already said (final blocks are cumulative), so replace when
+     * the newcomer extends the text and append only when it adds new words.
+     * @param {Map<string, string>} texts
+     * @param {string} messageId
+     * @param {string} text
+     */
+    function appendText(texts, messageId, text) {
+      const seen = texts.get(messageId)
+      if (!seen) {
+        texts.set(messageId, text)
+        return
+      }
+      if (seen === text || seen.includes(text)) return
+      if (text.startsWith(seen)) {
+        texts.set(messageId, text)
+        return
+      }
+      texts.set(messageId, `${seen}\n\n${text}`)
+    }
+    /**
      * @param {any} snapshot
      * @returns {{ texts: Map<string, string>, latest: { messageId: string, time: number, text: string }|null }}
      */
@@ -348,19 +369,31 @@ window.__ModuleLoader__.load({
       const key = snapshot && typeof snapshot === 'object' ? snapshot : null
       if (key && indexCache.has(key)) return indexCache.get(key)
       const texts = new Map()
-      let latest = null
+      let latestId = null
+      let latestTime = 0
       for (const node of chatNodes(snapshot)) {
         if (!node || node.kind !== ASSISTANT_STEP || !node.data) continue
         const data = node.data
         const final = data.finalNode
         if (!final || !final.messageId) continue
-        const text = blocksText(data.blocks) || blocksText(final.blocks)
+        // A long answer arrives as one step per model turn, and an interrupted
+        // answer keeps its earlier turns in the steps before the break. Both
+        // `data.blocks` (this turn) and `final.blocks` (the whole message so far)
+        // hold text, so take the longer one and accumulate across steps instead
+        // of letting the last step overwrite the message.
+        const stepText = blocksText(data.blocks)
+        const finalText = blocksText(final.blocks)
+        const text = finalText.length >= stepText.length ? finalText : stepText
         if (!text) continue
-        texts.set(final.messageId, text)
+        appendText(texts, final.messageId, text)
         if (data.status === 'running') continue
         const time = typeof data.time === 'number' ? data.time : 0
-        if (!latest || time >= latest.time) latest = { messageId: final.messageId, time, text }
+        if (!latestId || time >= latestTime) {
+          latestId = final.messageId
+          latestTime = time
+        }
       }
+      let latest = latestId ? { messageId: latestId, time: latestTime, text: texts.get(latestId) || '' } : null
       if (!latest) {
         const legacy = legacyNodes(snapshot)
         for (let index = legacy.length - 1; index >= 0; index -= 1) {
