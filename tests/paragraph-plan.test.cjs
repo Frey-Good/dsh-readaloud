@@ -166,9 +166,10 @@ const body = [
   `const SKIP_SELECTOR = ${grabConst('SKIP_SELECTOR')}`,
   `const BLOCK_SELECTOR = ${grabConst('BLOCK_SELECTOR')}`,
   `const LIST_ITEM_LINE = ${grabConst('LIST_ITEM_LINE')}`,
+  `const TABLE_ROW_LINE = ${grabConst('TABLE_ROW_LINE')}`,
   ...['speakable', 'chunkText', 'squash', 'speechChar', 'collectTextNodes', 'buildTextModel',
-    'spanOfElement', 'elementSpan', 'spansFor', 'paragraphPlan'].map(grabFunction),
-  'return { speakable, chunkText, squash, buildTextModel, spansFor, paragraphPlan, LIST_ITEM_LINE }',
+    'spanOfElement', 'elementSpan', 'spansFor', 'startsUnitLine', 'paragraphPlan'].map(grabFunction),
+  'return { speakable, chunkText, squash, buildTextModel, spansFor, paragraphPlan, LIST_ITEM_LINE, TABLE_ROW_LINE }',
 ].join('\n\n')
 const api = new Function(body)()
 
@@ -198,6 +199,32 @@ function ownerTag(model, span) {
   const entry = model.map[span.start]
   const el = entry.node.parentElement
   return el ? `${el.tag}${el.cls.length ? '.' + el.cls.join('.') : ''}` : '?'
+}
+/** Which <tr> a span starts and ends in — the table version of ownerTag. */
+function rowOf(model, span) {
+  const first = model.map[span.start]
+  const last = model.map[span.end - 1]
+  const startRow = first.node.parentElement.closest('tr')
+  const endRow = last.node.parentElement.closest('tr')
+  return { startRow: startRow ? startRow : null, same: startRow !== null && startRow === endRow }
+}
+function table(headers, rows) {
+  const root = new Elem('table')
+  const thead = new Elem('thead')
+  const headRow = new Elem('tr')
+  for (const cell of headers) headRow.append(new Elem('th').append(new TextNode(cell)))
+  thead.append(headRow)
+  const tbody = new Elem('tbody')
+  for (const row of rows) {
+    const tr = new Elem('tr')
+    for (const cell of row) {
+      if (cell === '') tr.append(new Elem('td'))
+      else tr.append(new Elem('td').append(new TextNode(cell)))
+    }
+    tbody.append(tr)
+  }
+  root.append(thead, tbody)
+  return root
 }
 
 let passed = 0
@@ -294,6 +321,58 @@ check('T6 引导行 + 两条 = 3 个单元', plan6.length === 3, `实际 ${plan6
 const md7 = ['第一段。', '', '第二段。', '', '第三段。'].join('\n')
 const plan7 = api.paragraphPlan(md7, {})
 check('T7 普通多段回答仍是 3 段', plan7.length === 3, `实际 ${plan7.length}`)
+
+// ---- T8: 表格按行拆（表头一行、每个数据行一行），分隔行不念
+const md8 = [
+  '数据如下：',
+  '',
+  '| 项目 | 数字 |',
+  '| --- | --- |',
+  '| 甲 | 1 |',
+  '| 乙 | 2 |',
+].join('\n')
+const dom8 = reply([
+  para('数据如下：'),
+  table(['项目', '数字'], [['甲', '1'], ['乙', '2']]),
+])
+const plan8 = api.paragraphPlan(md8, { readTable: true })
+const model8 = api.buildTextModel(dom8)
+const spans8 = api.spansFor(model8, plan8)
+check('T8 表格拆成 引导行 + 表头 + 2 行 = 4 个单元', plan8.length === 4, `实际 ${plan8.length}：${plan8.map((p) => p.text.slice(0, 10)).join(' | ')}`)
+check('T8 分隔行（---）没有念成一条', !plan8.some((p) => /^-+$/.test(p.text)), plan8.map((p) => p.text).join(' | '))
+const rowSpans = [1, 2, 3].map((i) => spans8[i])
+check('T8 三行都精确匹配到（没有走兜底）', rowSpans.every(Boolean) && !(spans8.soft || []).some((i) => i >= 1 && i <= 3), JSON.stringify(spans8.soft || []))
+check('T8 每行的标记只落在自己那一行 tr 里', rowSpans.every((span) => span && rowOf(model8, span).same), rowSpans.map((span) => (span ? String(rowOf(model8, span).same) : 'null')).join(','))
+check(
+  'T8 每行的标记文字 = 那一行所有单元格',
+  rowSpans.every((span, i) => textOf(model8, span) === api.squash(plan8[i + 1].text)),
+  rowSpans.map((span, i) => (span ? textOf(model8, span) === api.squash(plan8[i + 1].text) : false)).join(','),
+)
+check('T8 三行互不重叠', (() => {
+  for (let i = 0; i < rowSpans.length - 1; i += 1) if (rowSpans[i].end > rowSpans[i + 1].start) return false
+  return true
+})())
+
+// ---- T9: 关掉「读表格」时，表格不发音也不占单元
+const plan9 = api.paragraphPlan(md8, { readTable: false })
+check('T9 关掉读表格后只剩引导行', plan9.length === 1 && plan9[0].text === '数据如下：', `实际 ${plan9.length}：${plan9.map((p) => p.text).join(' | ')}`)
+
+// ---- T10: 空单元格那一行照样对得上
+const md10 = ['| 名称 | 备注 |', '| --- | --- |', '| 甲 |  |'].join('\n')
+const dom10 = reply([table(['名称', '备注'], [['甲', '']])])
+const plan10 = api.paragraphPlan(md10, { readTable: true })
+const model10 = api.buildTextModel(dom10)
+const spans10 = api.spansFor(model10, plan10)
+check('T10 有空格子的行仍精确匹配到', Boolean(spans10[1]) && !(spans10.soft || []).includes(1), `spans=${JSON.stringify(spans10[1])} soft=${JSON.stringify(spans10.soft || [])}`)
+
+// ---- T11: 代码块里的表格行不当成表格（按行拆的例外）
+const md11 = ['示例：', '', '```md', '| a | b |', '| --- | --- |', '```'].join('\n')
+const plan11 = api.paragraphPlan(md11, { readCode: true, readTable: true })
+check(
+  'T11 代码块里的表格没被拆成一行一行',
+  plan11.length === 2 && plan11[1].text.includes('a') && plan11[1].text.includes('b'),
+  `实际 ${plan11.length}：${plan11.map((p) => p.text.slice(0, 14)).join(' | ')}`,
+)
 
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exitCode = failed ? 1 : 0

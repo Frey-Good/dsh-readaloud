@@ -2,7 +2,7 @@
   "name": "dsh-readaloud-plus",
   "version": "1.6.1",
   "scripts": {
-    "test": "node tests/list-split.test.cjs"
+    "test": "node tests/paragraph-plan.test.cjs"
   },
   "description": "Read every DSH reply aloud: Edge's natural neural voices by default, DeepSeek's official TTS (stella/tide), offline sherpa-onnx Kokoro, macOS say, Windows SAPI, or any OpenAI-compatible endpoint. Marks the paragraph being spoken and pauses when you click it.",
   "type": "module",
