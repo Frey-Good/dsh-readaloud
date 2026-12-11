@@ -606,9 +606,17 @@ window.__ModuleLoader__.load({
     let readingSpot = { messageId: null, anchor: null, root: null, model: null, plan: [], spans: [], range: null, rects: null, element: null, paint: '', paused: false }
     /** Where each reply's action row sits, so a read can find its own text on the page. */
     const actionAnchors = new Map()
+    /** A Markdown line that opens a list item: `-`, `*`, `+`, `1.`, `1)`. Multiline so a
+     * whole block can be asked "does any line start an item?". */
+    const LIST_ITEM_LINE = /^\s{0,6}([-*+]|\d+[.)])[ \t]+\S/m
     /**
      * Split one reply into the paragraphs a reader sees, each with the chunks spoken
      * for it, so the mark can follow the paragraph instead of the whole reply.
+     *
+     * A list is one Markdown block but several visible lines, so each item becomes its
+     * own unit: the mark then moves line by line down the list instead of covering the
+     * whole thing at once. A block holding a fenced code sample is never split — a
+     * `- ` line inside source is not a bullet.
      * @param {string} raw - the reply's Markdown.
      * @param {{ readCode?: boolean, readTable?: boolean }} [options]
      * @returns {{ text: string, chunks: string[] }[]}
@@ -616,12 +624,38 @@ window.__ModuleLoader__.load({
     function paragraphPlan(raw, options) {
       const blocks = String(raw || '').split(/\n{2,}/)
       const plan = []
-      for (const block of blocks) {
-        const clean = speakable(block, options)
-        if (!clean) continue
+      const push = (unit) => {
+        const clean = speakable(unit, options)
+        if (!clean) return
         const chunks = chunkText(clean)
-        if (!chunks.length) continue
+        if (!chunks.length) return
         plan.push({ text: clean, chunks })
+      }
+      for (const block of blocks) {
+        const text = String(block)
+        if (!/```|~~~/.test(text) && LIST_ITEM_LINE.test(text)) {
+          const units = []
+          const lead = []
+          let item = null
+          for (const line of text.split('\n')) {
+            if (LIST_ITEM_LINE.test(line)) {
+              if (item !== null) units.push(item)
+              item = line
+              continue
+            }
+            if (item !== null) {
+              if (line.trim()) item += `\n${line}`
+              continue
+            }
+            lead.push(line)
+          }
+          if (item !== null) units.push(item)
+          const head = lead.join('\n').trim()
+          if (head) push(head)
+          for (const unit of units) push(unit)
+          continue
+        }
+        push(text)
       }
       return plan
     }
